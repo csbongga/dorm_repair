@@ -41,7 +41,8 @@ $params = ['fdorm_c' => $filter_dorm, 'fdorm_v' => $filter_dorm,
 
 $stmt = $pdo->prepare("
     SELECT r.id AS room_id, r.room_number, r.water_meter_init, r.floor,
-           d.name AS dorm_name
+           d.name AS dorm_name,
+           EXISTS(SELECT 1 FROM bill_meters bm WHERE bm.room_id = r.id) AS has_bill
     FROM rooms r
     JOIN dorms d ON d.id = r.dorm_id
     WHERE (:fdorm_c = 0 OR r.dorm_id = :fdorm_v)
@@ -261,16 +262,22 @@ include 'includes/header.php';
                         <?php endif; ?>
                     </td>
                     <td>
-                        <form onsubmit="saveInit(this, event)" style="display:flex;gap:8px;align-items:center;">
-                            <input type="hidden" name="room_id"  value="<?= $r['room_id'] ?>">
-                            <input type="hidden" name="ajax"     value="1">
-                            <input type="number" name="water_init" class="curr-input"
-                                   value="<?= $r['water_meter_init'] !== null ? (float)$r['water_meter_init'] : '' ?>"
-                                   placeholder="0" min="0" step="1" inputmode="numeric" required>
-                            <button type="submit" class="btn-save">
-                                <i class="bi bi-check2"></i> บันทึก
-                            </button>
-                        </form>
+                        <?php if (!empty($r['has_bill'])): ?>
+                            <span style="font-size:0.85rem; color:#d97706; font-weight:600; display:inline-flex; align-items:center; gap:4px;">
+                                <i class="bi bi-info-circle-fill"></i> เริ่มบิลแล้ว (ล็อก)
+                            </span>
+                        <?php else: ?>
+                            <form onsubmit="saveInit(this, event)" style="display:flex;gap:8px;align-items:center;">
+                                <input type="hidden" name="room_id"  value="<?= $r['room_id'] ?>">
+                                <input type="hidden" name="ajax"     value="1">
+                                <input type="number" name="water_init" class="curr-input"
+                                       value="<?= $r['water_meter_init'] !== null ? (float)$r['water_meter_init'] : '' ?>"
+                                       placeholder="0" min="0" step="1" inputmode="numeric" required>
+                                <button type="submit" class="btn-save">
+                                    <i class="bi bi-check2"></i> บันทึก
+                                </button>
+                            </form>
+                        <?php endif; ?>
                     </td>
                 </tr>
             <?php endforeach; ?>

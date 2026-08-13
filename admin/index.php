@@ -9,12 +9,13 @@ $current_page = 'dashboard';
 // ยอดใบงานรวมแยกตามสถานะ
 $statsStmt = $pdo->query("
     SELECT
-        COUNT(*) AS total,
-        SUM(status = 'รอดำเนินการ') AS pending,
-        SUM(status = 'กำลังดำเนินการ') AS in_progress,
-        SUM(status = 'เสร็จสิ้น') AS completed,
-        SUM(status = 'ยกเลิก') AS cancelled
-    FROM repair_requests
+        COUNT(ri.id) AS total,
+        SUM(CASE WHEN rr.status = 'รอดำเนินการ' THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN rr.status = 'กำลังดำเนินการ' THEN 1 ELSE 0 END) AS in_progress,
+        SUM(CASE WHEN rr.status = 'เสร็จสิ้น' THEN 1 ELSE 0 END) AS completed,
+        SUM(CASE WHEN rr.status = 'ยกเลิก' THEN 1 ELSE 0 END) AS cancelled
+    FROM repair_requests rr
+    JOIN repair_items ri ON rr.id = ri.request_id
 ");
 $stats = $statsStmt->fetch();
 
@@ -50,28 +51,30 @@ $topItems = $topItemsStmt->fetchAll();
 // สถิติรายหอพัก
 $dormStatsStmt = $pdo->query("
     SELECT d.name AS dorm_name,
-           COUNT(rr.id) AS total,
-           SUM(rr.status = 'รอดำเนินการ') AS pending
+           COUNT(ri.id) AS total,
+           SUM(CASE WHEN rr.status = 'รอดำเนินการ' THEN 1 ELSE 0 END) AS pending
     FROM dorms d
     LEFT JOIN rooms r ON d.id = r.dorm_id
     LEFT JOIN repair_requests rr ON r.id = rr.room_id
+    LEFT JOIN repair_items ri ON rr.id = ri.request_id
     GROUP BY d.id
     ORDER BY total DESC
 ");
 $dormStats = $dormStatsStmt->fetchAll();
 
-// Chart data: ใบงาน 7 วันย้อนหลัง
+// Chart data: รายการแจ้งซ่อม 30 วันย้อนหลัง
 $chartStmt = $pdo->query("
-    SELECT DATE(created_at) AS day, COUNT(*) AS cnt
-    FROM repair_requests
-    WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
-    GROUP BY DATE(created_at)
+    SELECT DATE(rr.created_at) AS day, COUNT(ri.id) AS cnt
+    FROM repair_requests rr
+    JOIN repair_items ri ON rr.id = ri.request_id
+    WHERE rr.created_at >= DATE_SUB(CURDATE(), INTERVAL 29 DAY)
+    GROUP BY DATE(rr.created_at)
     ORDER BY day ASC
 ");
 $chartRaw = $chartStmt->fetchAll();
 $chartLabels = [];
 $chartData   = [];
-for ($i = 6; $i >= 0; $i--) {
+for ($i = 29; $i >= 0; $i--) {
     $date = date('Y-m-d', strtotime("-$i days"));
     $label = date('d/m', strtotime($date));
     $chartLabels[] = $label;
@@ -238,7 +241,7 @@ $rate = $stats['total'] > 0 ? round($stats['completed'] / $stats['total'] * 100)
         <div class="panel">
             <div class="panel-header">
                 <span class="panel-title">
-                    <i class="bi bi-bar-chart-fill"></i> ใบงานแจ้งซ่อม 7 วันย้อนหลัง
+                    <i class="bi bi-bar-chart-fill"></i> รายการแจ้งซ่อม 30 วันย้อนหลัง
                 </span>
             </div>
             <div class="panel-body">
@@ -342,7 +345,7 @@ $rate = $stats['total'] > 0 ? round($stats['completed'] / $stats['total'] * 100)
                         <span style="font-size:0.82rem;font-weight:500;color:#334155;">
                             <?= htmlspecialchars($d['dorm_name']) ?>
                         </span>
-                        <span style="font-size:0.82rem;color:#64748b;"><?= $d['total'] ?> ใบ</span>
+                        <span style="font-size:0.82rem;color:#64748b;"><?= $d['total'] ?> รายการ</span>
                     </div>
                     <?php
                     $maxTotal = max(array_column($dormStats, 'total') ?: [1]);
@@ -367,7 +370,7 @@ new Chart(ctx, {
     data: {
         labels: ' . json_encode($chartLabels) . ',
         datasets: [{
-            label: "จำนวนใบงาน",
+            label: "จำนวนรายการ",
             data: ' . json_encode($chartData) . ',
             backgroundColor: "rgba(6,199,85,0.2)",
             borderColor: "#06C755",

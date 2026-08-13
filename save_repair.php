@@ -167,6 +167,211 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // ยืนยันการทำรายการทั้งหมดสำเร็จ
                 $pdo->commit();
                 $success = true;
+
+                // ---------------------------------------------------------
+                // 7. แจ้งเตือนผ่าน LINE Messaging API ไปยัง Monitor (ผู้ดูแล)
+                // ---------------------------------------------------------
+                // ตั้งค่า LINE Channel Access Token ของ LINE Official Account (Bot)
+                $line_bot_token = "FV0cyGG8zsDI62HFrGCXx96TYZjVC0TrzvYSWkyEa+0C4/xFSk6yDVAcKIqp+Ptjc2MqzD/7Ix9O4xtbBPhQvuKBVdAtVsyxVWaQkxnSrzdSoqrSy0lt9ScXm6BpMlnwqbAGeA5ti1Ev2/D2aSMlagdB04t89/1O/w1cDnyilFU="; 
+                
+                if (!empty($line_bot_token)) {
+                    try {
+                        // 1. ดึง line_uid ของนักศึกษาที่เป็น monitor ทั้งหมดในระบบ
+                        $stmtAllMonitors = $pdo->query("SELECT line_uid FROM students WHERE role = 'monitor' AND line_uid IS NOT NULL AND line_uid != ''");
+                        $monitor_uids = $stmtAllMonitors->fetchAll(PDO::FETCH_COLUMN);
+
+                        // หากพบ Monitor ที่มี line_uid
+                        if (!empty($monitor_uids)) {
+                            // ดึงข้อมูลหอพักและห้อง
+                            $stmtRoom = $pdo->prepare("SELECT r.room_number, d.name AS dorm_name FROM rooms r JOIN dorms d ON r.dorm_id = d.id WHERE r.id = ?");
+                            $stmtRoom->execute([$room_id]);
+                            $roomInfo = $stmtRoom->fetch(PDO::FETCH_ASSOC);
+                            $room_text = $roomInfo ? ($roomInfo['dorm_name'] . " ห้อง " . $roomInfo['room_number']) : "ไม่ทราบห้องพัก";
+
+                            // ดึงชื่อรายการอุปกรณ์ที่แจ้งซ่อม
+                            $stmtItems = $pdo->prepare("SELECT item_name FROM repair_items_master WHERE id = ?");
+                            $item_names = [];
+                            foreach ($selected_items as $item_master_id) {
+                                $stmtItems->execute([$item_master_id]);
+                                if ($name = $stmtItems->fetchColumn()) {
+                                    $item_names[] = $name;
+                                }
+                            }
+                            $items_text = implode(', ', $item_names);
+
+                            // ---------------------------------------------------------
+                            // เตรียมเนื้อหาแบบ Flex Message
+                            // ---------------------------------------------------------
+                            $flex_body_contents = [
+                                [
+                                    "type" => "box",
+                                    "layout" => "baseline",
+                                    "spacing" => "sm",
+                                    "contents" => [
+                                        ["type" => "text", "text" => "ใบงาน", "color" => "#aaaaaa", "size" => "sm", "flex" => 2],
+                                        ["type" => "text", "text" => $ticket_id, "wrap" => true, "color" => "#333333", "size" => "sm", "flex" => 5, "weight" => "bold"]
+                                    ]
+                                ],
+                                [
+                                    "type" => "box",
+                                    "layout" => "baseline",
+                                    "spacing" => "sm",
+                                    "contents" => [
+                                        ["type" => "text", "text" => "ผู้แจ้ง", "color" => "#aaaaaa", "size" => "sm", "flex" => 2],
+                                        ["type" => "text", "text" => $reporter_name, "wrap" => true, "color" => "#333333", "size" => "sm", "flex" => 5]
+                                    ]
+                                ],
+                                [
+                                    "type" => "box",
+                                    "layout" => "baseline",
+                                    "spacing" => "sm",
+                                    "contents" => [
+                                        ["type" => "text", "text" => "เบอร์โทร", "color" => "#aaaaaa", "size" => "sm", "flex" => 2],
+                                        ["type" => "text", "text" => ($reporter_phone ?: "-"), "wrap" => true, "color" => "#333333", "size" => "sm", "flex" => 5]
+                                    ]
+                                ],
+                                [
+                                    "type" => "box",
+                                    "layout" => "baseline",
+                                    "spacing" => "sm",
+                                    "contents" => [
+                                        ["type" => "text", "text" => "สถานที่", "color" => "#aaaaaa", "size" => "sm", "flex" => 2],
+                                        ["type" => "text", "text" => $room_text, "wrap" => true, "color" => "#333333", "size" => "sm", "flex" => 5]
+                                    ]
+                                ],
+                                [
+                                    "type" => "box",
+                                    "layout" => "baseline",
+                                    "spacing" => "sm",
+                                    "contents" => [
+                                        ["type" => "text", "text" => "รายการ", "color" => "#aaaaaa", "size" => "sm", "flex" => 2],
+                                        ["type" => "text", "text" => $items_text, "wrap" => true, "color" => "#e53935", "size" => "sm", "flex" => 5, "weight" => "bold"]
+                                    ]
+                                ],
+                                [
+                                    "type" => "box",
+                                    "layout" => "baseline",
+                                    "spacing" => "sm",
+                                    "contents" => [
+                                        ["type" => "text", "text" => "รายละเอียด", "color" => "#aaaaaa", "size" => "sm", "flex" => 2],
+                                        ["type" => "text", "text" => ($additional_desc ?: "-"), "wrap" => true, "color" => "#333333", "size" => "sm", "flex" => 5]
+                                    ]
+                                ]
+                            ];
+
+                            $flex_bubble = [
+                                "type" => "bubble",
+                                "header" => [
+                                    "type" => "box",
+                                    "layout" => "vertical",
+                                    "contents" => [
+                                        [
+                                            "type" => "text",
+                                            "text" => "🔔 แจ้งซ่อมหอพักใหม่",
+                                            "weight" => "bold",
+                                            "size" => "lg",
+                                            "color" => "#ffffff"
+                                        ]
+                                    ],
+                                    "backgroundColor" => "#06C755" // สีเขียว LINE
+                                ],
+                                "body" => [
+                                    "type" => "box",
+                                    "layout" => "vertical",
+                                    "contents" => $flex_body_contents
+                                ],
+                                "footer" => [
+                                    "type" => "box",
+                                    "layout" => "vertical",
+                                    "spacing" => "sm",
+                                    "contents" => [
+                                        [
+                                            "type" => "button",
+                                            "style" => "link",
+                                            "height" => "sm",
+                                            "action" => [
+                                                "type" => "uri",
+                                                "label" => "ดูรายละเอียดเพิ่มเติม",
+                                                "uri" => "https://itbru.com/dorm_repair/repair_detail.php?ticket_id=" . urlencode($ticket_id)
+                                            ]
+                                        ],
+                                        [
+                                            "type" => "button",
+                                            "style" => "primary",
+                                            "height" => "sm",
+                                            "action" => [
+                                                "type" => "uri",
+                                                "label" => "งานทั้งหมด",
+                                                "uri" => "https://itbru.com/dorm_repair/technician_report.php"
+                                            ]
+                                        ]
+                                    ],
+                                    "flex" => 0
+                                ]
+                            ];
+
+                            // สร้าง Array ข้อความหลัก
+                            $messages_array = [];
+                            
+                            // จัดการเรื่องรูปภาพ (ใช้รูปแรกเป็น Hero อย่างเดียว ไม่ต้องวนลูปส่งหลายรูปแล้ว)
+                            if (!empty($uploaded_files)) {
+                                $first_image_url = "https://itbru.com/dorm_repair/" . $uploaded_files[0];
+                                
+                                // รูปแรก ยัดเข้าเป็น Hero (หน้าปก) ของ Flex Message
+                                $flex_bubble["hero"] = [
+                                    "type" => "image",
+                                    "url" => $first_image_url,
+                                    "size" => "full",
+                                    "aspectRatio" => "20:13",
+                                    "aspectMode" => "cover",
+                                    "action" => [
+                                        "type" => "uri",
+                                        "uri" => $first_image_url
+                                    ]
+                                ];
+                            }
+                            
+                            // ส่งแค่ Flex Message อย่างเดียว (1 บอลลูน)
+                            $messages_array[] = [
+                                "type" => "flex",
+                                "altText" => "🔔 แจ้งซ่อมใหม่: " . $room_text,
+                                "contents" => $flex_bubble
+                            ];
+
+                            // ข้อมูลที่จะส่งให้ LINE Messaging API (Multicast) เพื่อส่งหลายคนพร้อมกัน
+                            $post_data = [
+                                'to' => $monitor_uids,
+                                'messages' => $messages_array
+                            ];
+
+                            // ส่งข้อมูลผ่าน cURL ไปที่ LINE Messaging API
+                            $ch = curl_init('https://api.line.me/v2/bot/message/multicast');
+                            curl_setopt($ch, CURLOPT_CUSTOMREQUEST, "POST");
+                            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+                            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($post_data));
+                            curl_setopt($ch, CURLOPT_HTTPHEADER, [
+                                'Content-Type: application/json',
+                                'Authorization: Bearer ' . $line_bot_token
+                            ]);
+                            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+                            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, 0);
+                            $result = curl_exec($ch);
+                            $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                            curl_close($ch);
+
+                            // บันทึก Log ผลลัพธ์เพื่อใช้ตรวจสอบปัญหา
+                            $log_message = date('Y-m-d H:i:s') . " - HTTP: $httpcode - Response: $result - UIDs: " . implode(',', $monitor_uids) . "\n";
+                            file_put_contents('line_log.txt', $log_message, FILE_APPEND);
+                        } else {
+                            // ถ้าไม่พบ Monitor ในฐานข้อมูล ให้บันทึก Log ไว้ดู
+                            file_put_contents('line_log.txt', date('Y-m-d H:i:s') . " - ไม่พบนักศึกษาที่มี role='monitor' และมี line_uid ในระบบ\n", FILE_APPEND);
+                        }
+                    } catch (Exception $e) {
+                        // ไม่ต้องหยุดทำงานหลักหากส่ง LINE ไม่สำเร็จ
+                        file_put_contents('line_log.txt', date('Y-m-d H:i:s') . " - Exception: " . $e->getMessage() . "\n", FILE_APPEND);
+                        error_log("LINE Messaging API Error: " . $e->getMessage());
+                    }
+                }
             }
             } // Close the duplicate check else block
         } catch (PDOException $e) {

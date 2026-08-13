@@ -45,20 +45,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $ex->execute([$cycle_id_p, $room_id]);
             $existing = $ex->fetchColumn();
 
+            $rateRow   = $pdo->query("SELECT value FROM bill_settings WHERE setting_key = 'rate_water' LIMIT 1")->fetch();
+            $rateWater = $rateRow ? (float)$rateRow['value'] : 0;
+            $water_amt = null;
+            if ($water_prev !== null && is_numeric($water_curr)) {
+                $water_amt = ($water_curr - $water_prev) * $rateWater;
+            }
+
             if ($existing) {
                 $pdo->prepare("
                     UPDATE bill_meters
-                    SET water_prev = ?, water_curr = ?,
+                    SET water_prev = ?, water_curr = ?, water_rate = ?, water_amt = ?,
                         water_status = 'verified', water_verified_at = NOW(),
                         water_photo = NULL, water_submitted_at = NOW()
                     WHERE id = ?
-                ")->execute([$water_prev, $water_curr, $existing]);
+                ")->execute([$water_prev, $water_curr, $rateWater, $water_amt, $existing]);
             } else {
                 $pdo->prepare("
                     INSERT INTO bill_meters
-                        (cycle_id, room_id, water_prev, water_curr, water_status, water_submitted_at, water_verified_at)
-                    VALUES (?, ?, ?, ?, 'verified', NOW(), NOW())
-                ")->execute([$cycle_id_p, $room_id, $water_prev, $water_curr]);
+                        (cycle_id, room_id, water_prev, water_curr, water_rate, water_amt, water_status, water_submitted_at, water_verified_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 'verified', NOW(), NOW())
+                ")->execute([$cycle_id_p, $room_id, $water_prev, $water_curr, $rateWater, $water_amt]);
             }
 
             $successMsg = 'บันทึกเลขมิเตอร์ห้องเรียบร้อยแล้ว';

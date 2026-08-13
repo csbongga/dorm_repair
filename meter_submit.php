@@ -32,6 +32,41 @@ function is_submission_open($cycle_id) {
     return $now >= $start_date;
 }
 
+function calculate_late_fine($cycle_id) {
+    if (!$cycle_id) return 0;
+    list($yBE, $m) = explode('-', $cycle_id);
+    $cyc_year = (int)$yBE - 543;
+    $cyc_month = (int)$m;
+    
+    $last_day_of_month = (int)date('t', strtotime(sprintf('%04d-%02d-01', $cyc_year, $cyc_month)));
+    $actual_start_day = min(SUBMIT_DAY_START, $last_day_of_month);
+    
+    $start_date = new DateTime(sprintf('%04d-%02d-%02d', $cyc_year, $cyc_month, $actual_start_day));
+    $start_date->setTime(0, 0, 0);
+
+    $end_date = clone $start_date;
+    if (SUBMIT_DAY_START > SUBMIT_DAY_END) {
+        $end_date->modify('first day of next month');
+        $next_last_day = (int)$end_date->format('t');
+        $actual_end_day = min(SUBMIT_DAY_END, $next_last_day);
+        $end_date->setDate((int)$end_date->format('Y'), (int)$end_date->format('m'), $actual_end_day);
+    } else {
+        $actual_end_day = min(SUBMIT_DAY_END, $last_day_of_month);
+        $end_date->setDate($cyc_year, $cyc_month, $actual_end_day);
+    }
+    $end_date->setTime(0, 0, 0);
+    
+    $now = new DateTime();
+    $now->setTime(0, 0, 0);
+
+    $late_days = 0;
+    if ($now > $end_date) {
+        $interval = $end_date->diff($now);
+        $late_days = $interval->days;
+    }
+    return $late_days * 10;
+}
+
 // =========================================================================
 // GET: ประวัติการชำระเงิน
 // =========================================================================
@@ -172,7 +207,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['action'] ?? '') === 'get_met
                 SELECT bm.water_curr, bm.water_prev, bm.water_fine, bm.elec_curr, bm.elec_prev,
                        bm.water_amt, bm.elec_amt, bm.water_rate, bm.elec_rate,
                        bm.payment_status, bm.payment_slip, bm.payment_submitted_at,
-                       bc.label AS cycle_label
+                       bc.label AS cycle_label, bc.id AS cycle_id
                 FROM bill_meters bm
                 JOIN bill_cycles bc ON bc.id = bm.cycle_id
                 WHERE bm.room_id = :rid
@@ -184,6 +219,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['action'] ?? '') === 'get_met
             ");
             $pbStmt->execute(['rid' => $room_id]);
             $pendingBill = $pbStmt->fetch() ?: null;
+            
+            // หากยังไม่ได้ส่งสลิปชำระเงิน ให้คำนวณค่าปรับล่าช้าแบบ Real-time
+            if ($pendingBill && empty($pendingBill['payment_status'])) {
+                $dynamic_fine = calculate_late_fine($pendingBill['cycle_id']);
+                $pendingBill['water_fine'] = $dynamic_fine;
+            }
         } catch (PDOException $e2) { /* columns อาจยังไม่มี */ }
 
         echo json_encode([
@@ -356,41 +397,8 @@ if (isset($_POST['action']) && $_POST['action'] === 'submit_meter') {
             exit;
         }
 
-        list($yBE, $m) = explode('-', $cycle_id);
-        $cyc_year = (int)$yBE - 543;
-        $cyc_month = (int)$m;
-
-        $last_day_of_month = (int)date('t', strtotime(sprintf('%04d-%02d-01', $cyc_year, $cyc_month)));
-        $actual_start_day = min(SUBMIT_DAY_START, $last_day_of_month);
-        $start_date = new DateTime(sprintf('%04d-%02d-%02d', $cyc_year, $cyc_month, $actual_start_day));
-        $start_date->setTime(0, 0, 0);
-
-        $end_date = clone $start_date;
-        if (SUBMIT_DAY_START > SUBMIT_DAY_END) {
-            $end_date->modify('first day of next month');
-            $next_last_day = (int)$end_date->format('t');
-            $actual_end_day = min(SUBMIT_DAY_END, $next_last_day);
-            $end_date->setDate((int)$end_date->format('Y'), (int)$end_date->format('m'), $actual_end_day);
-        } else {
-            $actual_end_day = min(SUBMIT_DAY_END, $last_day_of_month);
-            $end_date->setDate($cyc_year, $cyc_month, $actual_end_day);
-        }
-        $end_date->setTime(0, 0, 0);
-        
-        $now = new DateTime();
-        $now->setTime(0, 0, 0);
-
-        if ($now < $start_date) {
-            echo json_encode(['success' => false, 'message' => 'ยังไม่ถึงช่วงเวลาที่อนุญาตให้อ่านมิเตอร์รอบนี้']);
-            exit;
-        }
-
-        $late_days = 0;
-        if ($now > $end_date) {
-            $interval = $end_date->diff($now);
-            $late_days = $interval->days;
-        }
-        $water_fine = $late_days * 10;
+        // เลิกใช้เงื่อนไขเวลาสำหรับการส่งเลขมิเตอร์น้ำ (ใช้เป็นช่วงชำระเงินแทน)
+        $water_fine = 0;
 
         // ดึง water_prev (จาก verified รอบก่อน หรือ water_meter_init)
         $prevStmt = $pdo->prepare("
@@ -514,7 +522,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'submit_payment') {
 
         // หาบิลค้างชำระล่าสุด (ยืนยันน้ำ+ไฟ ยังไม่ confirmed) จากทุกรอบ ไม่จำกัดรอบปัจจุบัน
         $meterStmt = $pdo->prepare("
-            SELECT bm.id, bm.payment_status, bm.payment_slip
+            SELECT bm.id, bm.payment_status, bm.payment_slip, bm.cycle_id
             FROM bill_meters bm
             JOIN bill_cycles bc ON bc.id = bm.cycle_id
             WHERE bm.room_id = :rid
@@ -574,11 +582,15 @@ if (isset($_POST['action']) && $_POST['action'] === 'submit_payment') {
         }
 
         $slipPath = 'uploads/slips/' . $filename;
+        
+        // คำนวณค่าปรับสุดท้ายก่อนบันทึก
+        $dynamic_fine = calculate_late_fine($meter['cycle_id']);
+
         $pdo->prepare("
             UPDATE bill_meters
-            SET payment_slip = :slip, payment_status = 'pending', payment_submitted_at = NOW()
+            SET payment_slip = :slip, payment_status = 'pending', payment_submitted_at = NOW(), water_fine = :fine
             WHERE id = :id
-        ")->execute(['slip' => $slipPath, 'id' => $meter['id']]);
+        ")->execute(['slip' => $slipPath, 'fine' => $dynamic_fine, 'id' => $meter['id']]);
 
         echo json_encode(['success' => true, 'slip_url' => $slipPath]);
 
@@ -797,8 +809,10 @@ if (isset($_POST['action']) && $_POST['action'] === 'submit_payment') {
         }
         .field-input[readonly] { background: #f1f5f9; color: #64748b; cursor: default; }
         .field-input.is-invalid { border-color: #ef4444; }
+        .field-input.is-warning { border-color: #d97706; }
         .field-error { font-size: .78rem; color: #ef4444; margin-top: 4px; display: none; }
-        .field-input.is-invalid + .field-error { display: block; }
+        .field-input.is-invalid + .field-error { display: block; color: #ef4444; }
+        .field-input.is-warning + .field-error { display: block; color: #d97706; }
 
         /* photo upload */
         .photo-area {
@@ -1153,6 +1167,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'submit_payment') {
                 <input type="number" id="waterCurrInput" class="field-input"
                     placeholder="เช่น 1234" min="0" step="1" inputmode="numeric">
                 <div class="field-error" id="waterCurrError">กรุณากรอกเลขมิเตอร์น้ำที่ถูกต้อง</div>
+                <div id="waterCalcResult" style="margin-top: 8px; font-size: 0.9rem; font-weight: 500; display: none;"></div>
             </div>
 
             <div class="mb-4">
@@ -1394,6 +1409,7 @@ function fetchStudentAndRender(lineUid, displayName, pictureUrl) {
                         currentUser.cycle_id    = meterData.cycle_id;
                         currentUser.cycle_label = meterData.cycle_label;
                         currentUser.water_prev  = meterData.water_prev != null ? parseFloat(meterData.water_prev) : null;
+                        currentUser.rate_water  = meterData.rate_water != null ? parseFloat(meterData.rate_water) : 0;
 
                         const sub = meterData.submission;
                         const waterVerified = sub && sub.water_status === 'verified';
@@ -1525,11 +1541,50 @@ uploadArea.addEventListener('drop', e => {
 document.getElementById('waterCurrInput').addEventListener('input', function() {
     const val  = parseFloat(this.value);
     const errEl = document.getElementById('waterCurrError');
-    if (this.value.trim() && !isNaN(val) && currentUser && currentUser.water_prev != null && val < currentUser.water_prev) {
-        errEl.textContent = `ค่าปัจจุบันต้องไม่ต่ำกว่าค่าครั้งก่อน (${Math.floor(currentUser.water_prev)})`;
-        this.classList.add('is-invalid');
-    } else {
-        this.classList.remove('is-invalid');
+    const calcEl = document.getElementById('waterCalcResult');
+    const submitBtn = document.getElementById('submitBtn');
+
+    if (!this.value.trim() || isNaN(val)) {
+        this.classList.remove('is-invalid', 'is-warning');
+        errEl.textContent = 'กรุณากรอกเลขมิเตอร์น้ำที่ถูกต้อง';
+        if (calcEl) calcEl.style.display = 'none';
+        submitBtn.disabled = true;
+        return;
+    }
+
+    if (currentUser && currentUser.water_prev != null) {
+        const prev = Math.floor(currentUser.water_prev);
+        const units = val - prev;
+        const amt = units * (currentUser.rate_water || 0);
+
+        if (calcEl) {
+            if (units >= 0) {
+                calcEl.innerHTML = `<span style="color:#059669;"><i class="bi bi-calculator"></i> ใช้น้ำไป <strong>${units}</strong> หน่วย (ประมาณ <strong>${amt.toLocaleString('th-TH')}</strong> บาท)</span>`;
+                calcEl.style.display = 'block';
+            } else {
+                calcEl.style.display = 'none';
+            }
+        }
+
+        if (units < 0) {
+            errEl.textContent = `ค่าปัจจุบันต้องไม่ต่ำกว่าค่าครั้งก่อน (${prev})`;
+            this.classList.add('is-invalid');
+            this.classList.remove('is-warning');
+            submitBtn.disabled = true;
+        } else if (amt > 1000) {
+            errEl.textContent = `ค่าน้ำสูงผิดปกติ (เกิน 1,000 บาท) โปรดตรวจสอบอีกครั้ง หรือติดต่อสำนักงาน`;
+            this.classList.add('is-invalid');
+            this.classList.remove('is-warning');
+            submitBtn.disabled = true;
+        } else if (amt > 400) {
+            errEl.textContent = `ค่าน้ำมากกว่าปกติ (เกิน 400 บาท) โปรดตรวจสอบอีกครั้งก่อนกดยืนยัน หรือติดต่อสำนักงาน`;
+            this.classList.add('is-warning');
+            this.classList.remove('is-invalid');
+            submitBtn.disabled = false;
+        } else {
+            this.classList.remove('is-invalid', 'is-warning');
+            submitBtn.disabled = false;
+        }
     }
 });
 
@@ -1546,12 +1601,24 @@ document.getElementById('submitBtn').addEventListener('click', async function() 
     const val = parseInt(waterInput.value, 10);
     if (!waterInput.value.trim() || isNaN(val) || val < 0 || waterInput.value.includes('.')) {
         waterInput.classList.add('is-invalid');
+        waterInput.classList.remove('is-warning');
         valid = false;
-    } else if (currentUser.water_prev != null && val < Math.floor(currentUser.water_prev)) {
-        document.getElementById('waterCurrError').textContent =
-            `เลขปัจจุบันต้องไม่ต่ำกว่าครั้งก่อน (${Math.floor(currentUser.water_prev)})`;
-        waterInput.classList.add('is-invalid');
-        valid = false;
+    } else if (currentUser.water_prev != null) {
+        const prev = Math.floor(currentUser.water_prev);
+        const units = val - prev;
+        const amt = units * (currentUser.rate_water || 0);
+        if (units < 0) {
+            document.getElementById('waterCurrError').textContent = `ค่าปัจจุบันต้องไม่ต่ำกว่าครั้งก่อน (${prev})`;
+            waterInput.classList.add('is-invalid');
+            waterInput.classList.remove('is-warning');
+            valid = false;
+        } else if (amt > 1000) {
+            document.getElementById('waterCurrError').textContent = `ค่าน้ำสูงผิดปกติ (เกิน 1,000 บาท) โปรดตรวจสอบอีกครั้ง หรือติดต่อสำนักงาน`;
+            waterInput.classList.add('is-invalid');
+            waterInput.classList.remove('is-warning');
+            valid = false;
+        }
+        // If amt > 400 but <= 1000, we allow submission, so we don't set valid = false
     }
     if (!photoInput.files.length) {
         document.getElementById('photoError').style.display = 'block';
@@ -1889,3 +1956,4 @@ document.addEventListener('DOMContentLoaded', function() {
 </script>
 </body>
 </html>
+

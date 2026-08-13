@@ -31,7 +31,7 @@ $summaryStmt = $pdo->prepare("
     FROM dorms d
     JOIN rooms r ON d.id = r.dorm_id
     LEFT JOIN bill_meters bm ON r.id = bm.room_id AND bm.cycle_id = :cid
-    WHERE EXISTS (SELECT 1 FROM students s WHERE s.room_id = r.id)
+    WHERE r.status = 'พร้อมใช้งาน' AND EXISTS (SELECT 1 FROM students s WHERE s.room_id = r.id)
     GROUP BY d.id
     ORDER BY d.name ASC
 ");
@@ -48,7 +48,8 @@ $unpaidStmt = $pdo->prepare("
     FROM dorms d
     JOIN rooms r ON d.id = r.dorm_id
     JOIN bill_meters bm ON r.id = bm.room_id AND bm.cycle_id = :cid
-    WHERE (bm.payment_status IS NULL OR bm.payment_status != 'confirmed')
+    WHERE r.status = 'พร้อมใช้งาน'
+      AND (bm.payment_status IS NULL OR bm.payment_status != 'confirmed')
       AND EXISTS (SELECT 1 FROM students s WHERE s.room_id = r.id)
     ORDER BY d.id ASC, r.floor ASC, r.room_number ASC
 ");
@@ -117,6 +118,38 @@ $extra_head = <<<'CSS'
 .unpaid-name { font-size: 0.85rem; color: #64748b; }
 .unpaid-amt { font-size: 1rem; font-weight: 600; color: #e11d48; }
 .unpaid-status { font-size: 0.8rem; background: #f1f5f9; padding: 4px 8px; border-radius: 4px; color: #475569; }
+
+.show-on-print { display: none; }
+
+/* Print Settings */
+@media print {
+    @page { size: portrait; margin: 2.5cm 1cm 1cm 1cm; } /* เพิ่มระยะด้านบนเป็น 2.5cm สำหรับเย็บมุม */
+    
+    /* Hide unnecessary elements */
+    .sidebar, .topbar, .hide-on-print, .form-filter, .btn-unpaid, .alert { display: none !important; }
+    .show-on-print { display: inline !important; }
+    
+    /* Adjust layout for print */
+    .main-wrapper { margin-left: 0 !important; }
+    .main-content { padding: 0 !important; }
+    
+    /* Hide specific table columns and graphics */
+    .col-unpaid, .col-status { display: none !important; }
+    .progress-bar-bg { display: none !important; }
+    
+    /* Simplify card look for printing */
+    .summary-card {
+        box-shadow: none !important;
+        border: none !important;
+        margin-bottom: 20px !important;
+        page-break-inside: avoid;
+        break-inside: avoid;
+    }
+    .table-summary th, .table-summary td {
+        padding: 8px !important;
+        font-size: 0.85rem !important;
+    }
+}
 </style>
 CSS;
 
@@ -128,9 +161,12 @@ require_once 'includes/header.php';
         <h1 class="h3 mb-1" style="font-weight: 700; color: #1e293b;">สรุปค่าน้ำค่าไฟ</h1>
         <p class="text-muted mb-0">รายงานยอดค่าน้ำค่าไฟแยกตามหอพักและตรวจสอบห้องที่ค้างชำระ</p>
     </div>
+    <button class="btn btn-primary hide-on-print" onclick="window.print()">
+        <i class="bi bi-printer-fill me-2"></i>พิมพ์รายงาน
+    </button>
 </div>
 
-<div class="summary-card p-4 mb-4">
+<div class="summary-card p-4 mb-4 form-filter hide-on-print">
     <form method="GET" class="row g-3 align-items-end">
         <div class="col-md-4">
             <label class="form-label" style="font-weight:600; color:#475569;">เลือกรอบบิล</label>
@@ -151,7 +187,7 @@ require_once 'includes/header.php';
 </div>
 
 <?php if (empty($summaries)): ?>
-    <div class="alert alert-info bg-white border-info text-info">
+    <div class="alert alert-info bg-white border-info text-info hide-on-print">
         <i class="bi bi-info-circle me-2"></i> ยังไม่มีข้อมูลหอพัก
     </div>
 <?php else: ?>
@@ -165,10 +201,10 @@ require_once 'includes/header.php';
                         <th class="text-end">ค่าน้ำรวม</th>
                         <th class="text-end">ค่าไฟรวม</th>
                         <th class="text-end" style="color:#334155;">รวม (ปกติ)</th>
-                        <th class="text-end">ค่าปรับ</th>
+                        <th class="text-end hide-on-print">ค่าปรับ</th>
                         <th class="text-end" style="color:#16a34a;">รวม (สุทธิ)</th>
-                        <th>สถานะการชำระเงิน</th>
-                        <th class="text-center">ค้างชำระ</th>
+                        <th class="col-status">สถานะการชำระเงิน</th>
+                        <th class="text-center col-unpaid">ค้างชำระ</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -189,21 +225,24 @@ require_once 'includes/header.php';
                     ?>
                     <tr>
                         <td>
-                            <div style="font-weight:600; color:#1e293b;"><?= htmlspecialchars($s['dorm_name']) ?></div>
-                            <div style="font-size:0.8rem; color:#64748b;">ออกบิลแล้ว <?= $rooms ?> ห้อง</div>
+                            <div style="font-weight:600; color:#1e293b;">
+                                <?= htmlspecialchars($s['dorm_name']) ?>
+                                <span class="show-on-print" style="font-weight:normal; font-size:0.85rem; color:#64748b;"> / <?= $rooms ?> ห้อง</span>
+                            </div>
+                            <div class="hide-on-print" style="font-size:0.8rem; color:#64748b;">ออกบิลแล้ว <?= $rooms ?> ห้อง</div>
                         </td>
                         <td class="text-end"><?= number_format($wAmt, 2) ?></td>
                         <td class="text-end"><?= number_format($eAmt, 2) ?></td>
                         <td class="text-end" style="font-weight:600; color:#334155;"><?= number_format($totNormal, 2) ?></td>
-                        <td class="text-end text-danger"><?= $fAmt > 0 ? number_format($fAmt, 2) : '-' ?></td>
+                        <td class="text-end text-danger hide-on-print"><?= $fAmt > 0 ? number_format($fAmt, 2) : '-' ?></td>
                         <td class="text-end" style="font-weight:700; color:#16a34a;"><?= number_format($tot, 2) ?></td>
-                        <td>
+                        <td class="col-status">
                             <div class="progress-bar-bg">
                                 <div class="progress-bar-fill" style="width: <?= $pct ?>%;"></div>
                             </div>
                             <span style="font-size:0.85rem; color:#475569;"><?= $paid ?>/<?= $rooms ?> ห้อง</span>
                         </td>
-                        <td class="text-center">
+                        <td class="text-center col-unpaid">
                             <?php if ($paid >= $rooms && $rooms > 0): ?>
                                 <button class="btn-unpaid all-paid" disabled><i class="bi bi-check-circle-fill"></i> ชำระครบถ้วน</button>
                             <?php elseif ($rooms === 0): ?>
@@ -223,9 +262,10 @@ require_once 'includes/header.php';
                         <td class="text-end py-3 text-primary"><?= number_format($gtWater, 2) ?></td>
                         <td class="text-end py-3 text-warning"><?= number_format($gtElec, 2) ?></td>
                         <td class="text-end py-3" style="font-weight:600; color:#334155;"><?= number_format($gtNormal, 2) ?></td>
-                        <td class="text-end py-3 text-danger"><?= number_format($gtFine, 2) ?></td>
+                        <td class="text-end py-3 text-danger hide-on-print"><?= number_format($gtFine, 2) ?></td>
                         <td class="text-end py-3 text-success fs-5"><?= number_format($gtTotal, 2) ?></td>
-                        <td colspan="2"></td>
+                        <td class="col-status"></td>
+                        <td class="col-unpaid"></td>
                     </tr>
                 </tfoot>
             </table>
@@ -253,7 +293,7 @@ require_once 'includes/header.php';
                         <th class="py-3 px-3" onclick="sortUnpaid('room_number')" style="cursor:pointer; user-select:none;">ห้อง / ผู้เช่า <span class="sort-icon ms-1" id="sort-icon-room_number"></span></th>
                         <th class="text-end py-3 px-3" onclick="sortUnpaid('water')" style="cursor:pointer; user-select:none;">ค่าน้ำ <span class="sort-icon ms-1" id="sort-icon-water"></span></th>
                         <th class="text-end py-3 px-3" onclick="sortUnpaid('elec')" style="cursor:pointer; user-select:none;">ค่าไฟ <span class="sort-icon ms-1" id="sort-icon-elec"></span></th>
-                        <th class="text-end py-3 px-3" onclick="sortUnpaid('fine')" style="cursor:pointer; user-select:none;">ค่าปรับ <span class="sort-icon ms-1" id="sort-icon-fine"></span></th>
+                        <th class="text-end py-3 px-3 hide-on-print" onclick="sortUnpaid('fine')" style="cursor:pointer; user-select:none;">ค่าปรับ <span class="sort-icon ms-1" id="sort-icon-fine"></span></th>
                         <th class="text-end py-3 px-3" onclick="sortUnpaid('total')" style="cursor:pointer; user-select:none;">ยอดรวม <span class="sort-icon ms-1" id="sort-icon-total"></span></th>
                         <th class="text-center py-3 px-3" onclick="sortUnpaid('status')" style="cursor:pointer; user-select:none;">สถานะ <span class="sort-icon ms-1" id="sort-icon-status"></span></th>
                     </tr>
@@ -375,7 +415,7 @@ function renderUnpaidList() {
             </td>
             <td class="text-end px-3 py-2 align-middle">${waterDisp}</td>
             <td class="text-end px-3 py-2 align-middle">${elecDisp}</td>
-            <td class="text-end px-3 py-2 align-middle text-danger">${fineDisp}</td>
+            <td class="text-end px-3 py-2 align-middle text-danger hide-on-print">${fineDisp}</td>
             <td class="text-end px-3 py-2 align-middle" style="font-weight:700; color:#e11d48;">${totDisp}</td>
             <td class="text-center px-3 py-2 align-middle">
                 <span class="badge ${statusBadge}">${escapeHtml(statusText)}</span>

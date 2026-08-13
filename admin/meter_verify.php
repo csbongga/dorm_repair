@@ -207,7 +207,10 @@ if ($cycle_id) {
                     WHERE bm_cur.room_id = r.id AND bm_cur.cycle_id = :cid4 AND bm_cur.water_status = 'verified') AS water_photo,
                    (SELECT bm_cur.elec_curr 
                     FROM bill_meters bm_cur 
-                    WHERE bm_cur.room_id = r.id AND bm_cur.cycle_id = :cid5) AS elec_curr
+                    WHERE bm_cur.room_id = r.id AND bm_cur.cycle_id = :cid5) AS elec_curr,
+                   (SELECT bm_cur2.payment_status 
+                    FROM bill_meters bm_cur2 
+                    WHERE bm_cur2.room_id = r.id AND bm_cur2.cycle_id = :cid6) AS payment_status
             FROM rooms r
             LEFT JOIN students s ON s.room_id = r.id
             WHERE r.id NOT IN (
@@ -224,6 +227,7 @@ if ($cycle_id) {
             'cid3'    => $cycle_id,
             'cid4'    => $cycle_id,
             'cid5'    => $cycle_id,
+            'cid6'    => $cycle_id,
             'fdorm_c' => $filter_dorm,
             'fdorm_v' => $filter_dorm,
             'ffloor_c' => $filter_floor ?: '0',
@@ -530,11 +534,12 @@ $extra_head = <<<'CSS'
     border-radius: 8px; padding: 7px 18px;
     font-size: 0.85rem; font-weight: 600;
     font-family: 'Kanit', sans-serif; cursor: pointer;
-    transition: opacity .2s;
+    transition: opacity .2s, background .2s;
     display: inline-flex; align-items: center; gap: 5px;
     white-space: nowrap;
 }
-.btn-admin-save:hover { opacity: .88; }
+.btn-admin-save:hover:not(:disabled) { opacity: .88; }
+.btn-admin-save:disabled { background: #cbd5e1 !important; cursor: not-allowed !important; opacity: 1; }
 </style>
 CSS;
 
@@ -832,6 +837,9 @@ include 'includes/header.php';
                         <?php endif; ?>
                     </td>
                     <td colspan="2">
+                        <?php 
+                        $is_paid = in_array($nr['payment_status'], ['pending', 'confirmed']);
+                        ?>
                         <form onsubmit="saveAdminMeter(this, event)" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                             <input type="hidden" name="action"   value="admin_enter">
                             <input type="hidden" name="ajax"     value="1">
@@ -840,9 +848,10 @@ include 'includes/header.php';
                             <input type="number" name="water_curr" class="curr-input"
                                    value="<?= $nr['curr_val'] !== null ? (int)$nr['curr_val'] : '' ?>"
                                    placeholder="0" min="0" step="1" inputmode="numeric" required
-                                   oninput="calcCost(this, <?= $nr['water_prev'] !== null ? (int)$nr['water_prev'] : 0 ?>, <?= $rateWater ?>)">
-                            <button type="submit" class="btn-admin-save">
-                                บันทึก
+                                   oninput="calcCost(this, <?= $nr['water_prev'] !== null ? (int)$nr['water_prev'] : 0 ?>, <?= $rateWater ?>)"
+                                   <?= $is_paid ? 'disabled' : '' ?>>
+                            <button type="submit" class="btn-admin-save" <?= $is_paid ? 'disabled style="background:#cbd5e1;cursor:not-allowed;"' : '' ?>>
+                                <?= $is_paid ? 'ชำระเงินแล้ว' : 'บันทึก' ?>
                             </button>
                             <div class="cost-preview" style="font-size:0.85rem;color:#64748b;margin-left:4px;min-width:100px;">
                                 <?php if ($nr['curr_val'] !== null && $nr['water_prev'] !== null && $nr['curr_val'] >= $nr['water_prev']): ?>
@@ -992,32 +1001,63 @@ function closePhoto() {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closePhoto(); });
 
 function calcCost(input, prev, rate) {
-    const preview = input.closest('form').querySelector('.cost-preview');
+    const form = input.closest('form');
+    const preview = form.querySelector('.cost-preview');
     const row = input.closest('tr');
-    if (!preview) return;
-    const curr = parseInt(input.value);
-    if (isNaN(curr) || curr < prev) {
-        preview.innerHTML = '';
-        row.style.background = '';
+    const btn = form.querySelector('.btn-admin-save');
+    const isPaid = btn && btn.innerText.includes('ชำระเงินแล้ว');
+
+    if (isPaid) {
+        if (btn) btn.disabled = true;
         return;
     }
+
+    if (!preview) return;
+    
+    const currStr = input.value.trim();
+    if (currStr === '') {
+        preview.innerHTML = '';
+        row.style.background = '';
+        if (btn) btn.disabled = true;
+        return;
+    }
+
+    const curr = parseInt(currStr);
+    if (isNaN(curr) || curr < prev) {
+        preview.innerHTML = '<span style="color:#ef4444;">ค่ามิเตอร์น้อยกว่าครั้งก่อน หรือไม่ถูกต้อง</span>';
+        row.style.background = '#fee2e2';
+        if (btn) btn.disabled = true;
+        return;
+    }
+    
     const units = curr - prev;
     const cost = units * rate;
-    preview.innerHTML = `ใช้ ${units} หน่วย (${cost.toLocaleString()} บ.)`;
     
-    // ถ้าค่าน้ำ มากกว่า 500 หรือ เท่ากับ 0 ให้เป็นสีแดงอ่อน
-    if (cost > 500 || cost === 0) {
+    if (cost > 1000) {
+        preview.innerHTML = `<span style="color:#ef4444;">ใช้ไป ${units} หน่วย (${cost.toLocaleString()} บ.) - ค่าน้ำมากกว่าปกติ</span>`;
         row.style.background = '#fee2e2';
+        if (btn) btn.disabled = true;
+    } else if (cost === 0) {
+        preview.innerHTML = `<span style="color:#ef4444;">ใช้ไป ${units} หน่วย (${cost.toLocaleString()} บ.) - ค่าน้ำเป็น 0</span>`;
+        row.style.background = '#fee2e2';
+        if (btn) btn.disabled = true;
+    } else {
+        preview.innerHTML = `ใช้ไป ${units} หน่วย (${cost.toLocaleString()} บ.)`;
+        row.style.background = '';
+        if (btn) btn.disabled = false;
+    }
+    
+    // สำหรับ filter แถวที่มีปัญหา
+    if (cost > 1000 || cost === 0) {
         row.classList.add('has-issue');
         if (typeof showingOnlyIssues !== 'undefined' && showingOnlyIssues) {
             row.style.display = '';
         }
     } else {
-        row.style.background = '';
         row.classList.remove('has-issue');
         if (typeof showingOnlyIssues !== 'undefined' && showingOnlyIssues) {
             const hasStatusIssue = row.getAttribute('data-status-issue') === '1';
-            row.style.display = hasStatusIssue ? '' : 'none';
+            if (!hasStatusIssue) row.style.display = 'none';
         }
     }
 }
@@ -1057,6 +1097,7 @@ document.addEventListener('DOMContentLoaded', () => {
 async function saveAdminMeter(form, event) {
     event.preventDefault();
     const btn  = form.querySelector('button[type=submit]');
+    if (btn.disabled) return;
     const orig = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = '<span style="display:inline-block;width:14px;height:14px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:spin .6s linear infinite;"></span>';

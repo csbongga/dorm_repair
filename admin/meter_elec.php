@@ -112,7 +112,10 @@ if ($cycle_id) {
                    ) AS elec_prev,
                    (SELECT bm_cur.elec_curr 
                     FROM bill_meters bm_cur 
-                    WHERE bm_cur.room_id = r.id AND bm_cur.cycle_id = :cid2) AS curr_val
+                    WHERE bm_cur.room_id = r.id AND bm_cur.cycle_id = :cid2) AS curr_val,
+                   (SELECT bm_cur2.payment_status 
+                    FROM bill_meters bm_cur2 
+                    WHERE bm_cur2.room_id = r.id AND bm_cur2.cycle_id = :cid3) AS payment_status
             FROM rooms r
             WHERE (:fdorm_c = 0 OR r.dorm_id = :fdorm_v)
               AND (:ffloor_c = 0 OR r.floor = :ffloor_v)
@@ -121,6 +124,7 @@ if ($cycle_id) {
         $stmt->execute([
             'cid'     => $cycle_id,
             'cid2'    => $cycle_id,
+            'cid3'    => $cycle_id,
             'fdorm_c' => $filter_dorm,
             'fdorm_v' => $filter_dorm,
             'ffloor_c'=> $filter_floor,
@@ -230,9 +234,10 @@ $extra_head = <<<'CSS'
 .btn-save {
     border: none; background: #d97706; color: white; border-radius: 8px; padding: 7px 18px;
     font-size: 0.85rem; font-weight: 600; font-family: 'Kanit', sans-serif; cursor: pointer;
-    transition: opacity .2s; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    transition: opacity .2s, background .2s; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
 }
-.btn-save:hover { opacity: .88; }
+.btn-save:hover:not(:disabled) { opacity: .88; }
+.btn-save:disabled { background: #cbd5e1 !important; cursor: not-allowed !important; opacity: 1; }
 .empty-state { text-align: center; padding: 60px 20px; color: #94a3b8; }
 .empty-state i { font-size: 3rem; margin-bottom: 12px; display: block; }
 .empty-state h5 { font-weight: 600; color: #475569; margin-bottom: 6px; }
@@ -364,6 +369,9 @@ include 'includes/header.php';
                         <?php endif; ?>
                     </td>
                     <td>
+                        <?php 
+                        $is_paid = in_array($nr['payment_status'], ['pending', 'confirmed']);
+                        ?>
                         <form onsubmit="saveElec(this, event)" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                             <input type="hidden" name="room_id"  value="<?= $nr['room_id'] ?>">
                             <input type="hidden" name="cycle_id" value="<?= htmlspecialchars($cycle_id) ?>">
@@ -371,9 +379,10 @@ include 'includes/header.php';
                             <input type="number" name="elec_curr" class="curr-input"
                                    value="<?= $nr['curr_val'] !== null ? (int)$nr['curr_val'] : '' ?>"
                                    placeholder="0" min="0" step="1" inputmode="numeric" required
-                                   oninput="calcCost(this, <?= $nr['elec_prev'] !== null ? (int)$nr['elec_prev'] : 0 ?>, <?= $rateElec ?>)">
-                            <button type="submit" class="btn-save">
-                                บันทึก
+                                   oninput="calcCost(this, <?= $nr['elec_prev'] !== null ? (int)$nr['elec_prev'] : 0 ?>, <?= $rateElec ?>)"
+                                   <?= $is_paid ? 'disabled' : '' ?>>
+                            <button type="submit" class="btn-save" <?= $is_paid ? 'disabled style="background:#cbd5e1;cursor:not-allowed;"' : '' ?>>
+                                <?= $is_paid ? 'ชำระเงินแล้ว' : 'บันทึก' ?>
                             </button>
                             <div class="cost-preview" style="font-size:0.85rem;color:#64748b;margin-left:4px;min-width:100px;">
                                 <?php if ($nr['curr_val'] !== null && $nr['elec_prev'] !== null && $nr['curr_val'] >= $nr['elec_prev']): ?>
@@ -394,28 +403,59 @@ include 'includes/header.php';
 $extra_scripts = <<<'JS'
 <script>
 function calcCost(input, prev, rate) {
-    const preview = input.closest('form').querySelector('.cost-preview');
+    const form = input.closest('form');
+    const preview = form.querySelector('.cost-preview');
     const row = input.closest('tr');
-    if (!preview) return;
-    const curr = parseInt(input.value);
-    if (isNaN(curr) || curr < prev) {
-        preview.innerHTML = '';
-        row.style.background = '';
+    const btn = form.querySelector('.btn-save');
+    const isPaid = btn && btn.innerText.includes('ชำระเงินแล้ว');
+
+    if (isPaid) {
+        if (btn) btn.disabled = true;
         return;
     }
+
+    if (!preview) return;
+    
+    const currStr = input.value.trim();
+    if (currStr === '') {
+        preview.innerHTML = '';
+        row.style.background = '';
+        if (btn) btn.disabled = true;
+        return;
+    }
+
+    const curr = parseInt(currStr);
+    if (isNaN(curr) || curr < prev) {
+        preview.innerHTML = '<span style="color:#ef4444;">ค่ามิเตอร์น้อยกว่าครั้งก่อน หรือไม่ถูกต้อง</span>';
+        row.style.background = '#fee2e2';
+        if (btn) btn.disabled = true;
+        return;
+    }
+    
     const units = curr - prev;
     const cost = units * rate;
-    preview.innerHTML = `ใช้ ${units} หน่วย (${cost.toLocaleString()} บ.)`;
     
-    // ถ้าค่าไฟ มากกว่า 1000 หรือ เท่ากับ 0 ให้เป็นสีแดงอ่อน
-    if (cost > 1000 || cost === 0) {
+    if (cost > 1000) {
+        preview.innerHTML = `<span style="color:#ef4444;">ใช้ไป ${units} หน่วย (${cost.toLocaleString()} บ.) - ค่าไฟมากกว่าปกติ</span>`;
         row.style.background = '#fee2e2';
+        if (btn) btn.disabled = true;
+    } else if (cost === 0) {
+        preview.innerHTML = `<span style="color:#ef4444;">ใช้ไป ${units} หน่วย (${cost.toLocaleString()} บ.) - ค่าไฟเป็น 0</span>`;
+        row.style.background = '#fee2e2';
+        if (btn) btn.disabled = true;
+    } else {
+        preview.innerHTML = `ใช้ไป ${units} หน่วย (${cost.toLocaleString()} บ.)`;
+        row.style.background = '';
+        if (btn) btn.disabled = false;
+    }
+    
+    // สำหรับ filter แถวที่มีปัญหา
+    if (cost > 1000 || cost === 0) {
         row.classList.add('has-issue');
         if (typeof showingOnlyIssues !== 'undefined' && showingOnlyIssues) {
             row.style.display = '';
         }
     } else {
-        row.style.background = '';
         row.classList.remove('has-issue');
         if (typeof showingOnlyIssues !== 'undefined' && showingOnlyIssues) {
             row.style.display = 'none';
@@ -448,15 +488,15 @@ function toggleIssues() {
 
 document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('.curr-input').forEach(input => {
-        if (input.value !== '') {
-            input.dispatchEvent(new Event('input'));
-        }
+        // Dispatch input event for all inputs to initialize button states properly
+        input.dispatchEvent(new Event('input'));
     });
 });
 
 async function saveElec(form, event) {
     event.preventDefault();
     const btn  = form.querySelector('button[type=submit]');
+    if (btn.disabled) return; // Prevent saving if disabled
     const orig = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = '<span style="display:inline-block;width:14px;height:14px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:spin .6s linear infinite;"></span>';

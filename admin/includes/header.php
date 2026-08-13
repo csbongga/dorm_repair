@@ -4,6 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= htmlspecialchars($page_title ?? 'Admin Panel') ?> | Dorm Repair Admin</title>
+    
+    <!-- PWA Settings -->
+    <link rel="manifest" href="/dorm_repair/admin/manifest.json">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="ระบบหอพัก">
+    <link rel="apple-touch-icon" href="/dorm_repair/admin/icons/icon-192.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -427,6 +434,17 @@
         }
     </style>
     <?= $extra_head ?? '' ?>
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', function() {
+                navigator.serviceWorker.register('/dorm_repair/admin/sw.js').then(function(registration) {
+                    console.log('ServiceWorker registration successful with scope: ', registration.scope);
+                }, function(err) {
+                    console.log('ServiceWorker registration failed: ', err);
+                });
+            });
+        }
+    </script>
 </head>
 <body>
 
@@ -471,11 +489,17 @@
         </a>
 
         <div class="sidebar-section-label">รายงาน</div>
+        <a href="technician_report.php" class="nav-item <?= ($current_page ?? '') === 'technician_report' ? 'active' : '' ?>">
+            <i class="bi bi-printer-fill"></i> รายงานช่าง
+        </a>
         <a href="report.php" class="nav-item <?= ($current_page ?? '') === 'report' ? 'active' : '' ?>">
             <i class="bi bi-file-earmark-bar-graph-fill"></i> ออกรายงานซ่อม
         </a>
         <a href="report_bills.php" class="nav-item <?= ($current_page ?? '') === 'report_bills' ? 'active' : '' ?>">
             <i class="bi bi-file-earmark-medical-fill"></i> สรุปค่าน้ำค่าไฟ
+        </a>
+        <a href="report_bills_floor.php" class="nav-item <?= ($current_page ?? '') === 'report_bills_floor' ? 'active' : '' ?>">
+            <i class="bi bi-file-earmark-medical-fill"></i> สรุปค่าน้ำค่าไฟรายหอพัก
         </a>
         <a href="report_meter_usage.php" class="nav-item <?= ($current_page ?? '') === 'report_meter_usage' ? 'active' : '' ?>">
             <i class="bi bi-table"></i> ตารางการใช้น้ำ/ไฟ

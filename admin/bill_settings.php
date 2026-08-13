@@ -294,7 +294,7 @@ include 'includes/header.php';
                     </div>
                 </div>
                 <div class="field-group">
-                    <label class="field-label">ช่วงวันที่อ่านมิเตอร์ <span class="field-hint">(วันที่ของเดือน)</span></label>
+                    <label class="field-label">ช่วงวันชำระเงิน <span class="field-hint">(วันที่ของเดือน)</span></label>
                     <div style="display:flex;align-items:center;gap:10px;">
                         <input type="number" name="read_window_start" class="field-input rate"
                                value="<?= s($rows, 'read_window_start') ?: 26 ?>" min="1" max="31" placeholder="26">
