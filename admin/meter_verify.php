@@ -551,7 +551,16 @@ $extra_head = <<<'CSS'
 }
 .btn-admin-save:hover:not(:disabled) { opacity: .88; }
 .btn-admin-save:disabled { background: #cbd5e1 !important; cursor: not-allowed !important; opacity: 1; }
+
+@media (max-width: 768px) {
+    .admin-enter-table th, .admin-enter-table td { padding: 4px 1px !important; font-size: 0.78rem !important; }
+    .col-room { width: 1% !important; white-space: nowrap !important; }
+    .status-note-text { white-space: normal !important; word-break: break-word !important; min-width: 80px; }
+    .curr-input { width: 60px !important; padding: 4px 4px !important; font-size: 0.85rem !important; }
+    .btn-admin-save { padding: 4px 6px !important; font-size: 0.75rem !important; }
+}
 </style>
+
 CSS;
 
 include 'includes/header.php';
@@ -837,7 +846,7 @@ include 'includes/header.php';
                             <?php endif; ?>
                         </div>
                         <?php if (!empty($nr['status_note'])): ?>
-                            <div style="font-size:0.75rem;color:#ef4444;margin-top:4px;">
+                            <div class="status-note-text" style="font-size:0.75rem;color:#ef4444;margin-top:4px;">
                                 <i class="bi bi-info-circle"></i> <?= htmlspecialchars($nr['status_note']) ?>
                             </div>
                         <?php endif; ?>
