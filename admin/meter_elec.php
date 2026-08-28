@@ -217,7 +217,7 @@ $extra_head = <<<'CSS'
 }
 .enter-table td {
     padding: 10px 16px; border-bottom: 1px solid #f1f5f9;
-    vertical-align: middle; font-size: 0.88rem; color: #334155;
+    vertical-align: top; font-size: 0.88rem; color: #334155;
 }
 .enter-table tr:last-child td { border-bottom: none; }
 .enter-table tr:hover td { background: #fafafa; }
@@ -366,7 +366,7 @@ include 'includes/header.php';
             <?php foreach ($allRoomsList as $nr): ?>
                 <tr id="elecrow-<?= $nr['room_id'] ?>">
                     <td>
-                        <div class="room-col-flex" style="display:inline-flex; align-items:center; gap:8px;">
+                        <div class="room-col-flex" style="display:flex; flex-direction:column; align-items:flex-start; gap:4px;">
                             <span class="room-pill"><?= htmlspecialchars($nr['room_number']) ?></span>
                             <?php 
                             $sText2 = $nr['status'] ?? 'พร้อมใช้งาน';

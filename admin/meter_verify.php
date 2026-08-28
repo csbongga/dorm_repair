@@ -512,7 +512,7 @@ $extra_head = <<<'CSS'
 }
 .admin-enter-table td {
     padding: 10px 16px; border-bottom: 1px solid #f1f5f9;
-    vertical-align: middle; font-size: 0.88rem; color: #334155;
+    vertical-align: top; font-size: 0.88rem; color: #334155;
 }
 .admin-enter-table tr:last-child td { border-bottom: none; }
 .admin-enter-table tr:hover td { background: #f8fafc; }
@@ -818,13 +818,15 @@ include 'includes/header.php';
             ?>
                 <tr id="nmrow-<?= $nr['room_id'] ?>" data-status-issue="<?= $isStatusIssue ?>">
                     <td>
-                        <div style="display:inline-flex; align-items:center; gap:8px;">
+                        <div style="display:flex; flex-direction:column; align-items:flex-start; gap:6px;">
+                            <div style="display:flex; align-items:center; gap:8px;">
                             <span class="room-pill"><?= htmlspecialchars($nr['room_number']) ?></span>
                             <?php if (!empty($nr['water_photo'])): ?>
                                 <i class="bi bi-image" style="color:#0ea5e9; cursor:pointer; font-size:1.1rem;" 
                                    onclick="openPhoto('../<?= htmlspecialchars($nr['water_photo']) ?>')" title="ดูรูปภาพ"></i>
                             <?php endif; ?>
                             
+                            </div>
                             <?php 
                             $sText2 = $nr['status'];
                             if ($sText2 !== 'พร้อมใช้งาน'):
