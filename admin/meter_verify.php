@@ -53,28 +53,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $cycle_id_p = trim($_POST['cycle_id']   ?? '');
 
             if ($room_id_p > 0 && is_numeric($water_curr) && $cycle_id_p !== '') {
-                try {
-                    $prevStmt = $pdo->prepare("
-                        SELECT COALESCE(
-                            (SELECT bm2.water_curr
-                             FROM bill_meters bm2
-                             WHERE bm2.room_id = :rid
-                               AND bm2.water_status = 'verified'
-                               AND bm2.cycle_id != :cid
-                             ORDER BY bm2.cycle_id DESC LIMIT 1),
-                            (SELECT r.water_meter_init FROM rooms r WHERE r.id = :rid2)
-                        ) AS water_prev
-                    ");
-                    $prevStmt->execute(['rid' => $room_id_p, 'cid' => $cycle_id_p, 'rid2' => $room_id_p]);
-                    $water_prev = $prevStmt->fetchColumn() ?: null;
-                } catch (PDOException $e2) {
-                    $prevStmt = $pdo->prepare("
-                        SELECT water_curr FROM bill_meters
-                        WHERE room_id = ? AND water_status = 'verified' AND cycle_id != ?
-                        ORDER BY cycle_id DESC LIMIT 1
-                    ");
-                    $prevStmt->execute([$room_id_p, $cycle_id_p]);
-                    $water_prev = $prevStmt->fetchColumn() ?: null;
+                $water_prev_post = isset($_POST['water_prev']) && $_POST['water_prev'] !== '' ? trim($_POST['water_prev']) : null;
+                
+                if ($water_prev_post !== null && is_numeric($water_prev_post)) {
+                    $water_prev = $water_prev_post;
+                } else {
+                    try {
+                        $prevStmt = $pdo->prepare("
+                            SELECT COALESCE(
+                                (SELECT bm_cur0.water_prev FROM bill_meters bm_cur0 WHERE bm_cur0.room_id = :rid0 AND bm_cur0.cycle_id = :cid0),
+                                (SELECT bm2.water_curr
+                                 FROM bill_meters bm2
+                                 WHERE bm2.room_id = :rid
+                                   AND bm2.water_status = 'verified'
+                                   AND bm2.cycle_id != :cid
+                                 ORDER BY bm2.cycle_id DESC LIMIT 1),
+                                (SELECT r.water_meter_init FROM rooms r WHERE r.id = :rid2)
+                            ) AS water_prev
+                        ");
+                        $prevStmt->execute(['rid0' => $room_id_p, 'cid0' => $cycle_id_p, 'rid' => $room_id_p, 'cid' => $cycle_id_p, 'rid2' => $room_id_p]);
+                        $water_prev = $prevStmt->fetchColumn() ?: null;
+                    } catch (PDOException $e2) {
+                        $prevStmt = $pdo->prepare("
+                            SELECT water_curr FROM bill_meters
+                            WHERE room_id = ? AND water_status = 'verified' AND cycle_id != ?
+                            ORDER BY cycle_id DESC LIMIT 1
+                        ");
+                        $prevStmt->execute([$room_id_p, $cycle_id_p]);
+                        $water_prev = $prevStmt->fetchColumn() ?: null;
+                    }
                 }
 
                 $ex = $pdo->prepare("SELECT id FROM bill_meters WHERE cycle_id = ? AND room_id = ? LIMIT 1");
@@ -192,6 +199,7 @@ if ($cycle_id) {
             SELECT r.id AS room_id, r.room_number, r.status, r.status_note,
                    GROUP_CONCAT(CONCAT(s.name, IFNULL(CONCAT(' (', NULLIF(s.phone, ''), ')'), '')) SEPARATOR ', ') AS student_name,
                    COALESCE(
+                       (SELECT bm_cur0.water_prev FROM bill_meters bm_cur0 WHERE bm_cur0.room_id = r.id AND bm_cur0.cycle_id = :cid0),
                        (SELECT bm2.water_curr
                         FROM bill_meters bm2
                         WHERE bm2.room_id = r.id AND bm2.water_status = 'verified'
@@ -222,6 +230,7 @@ if ($cycle_id) {
             ORDER BY r.room_number ASC
         ");
         $nmStmt->execute([
+            'cid0'    => $cycle_id,
             'cid'     => $cycle_id,
             'cid2'    => $cycle_id,
             'cid3'    => $cycle_id,
@@ -449,6 +458,8 @@ $extra_head = <<<'CSS'
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
 }
 .filter-bar label { font-size: 0.82rem; color: #64748b; font-weight: 600; white-space: nowrap; }
+.col-room { width: 1%; }
+.col-prev { width: 1%; white-space: nowrap; }
 .filter-select {
     border: 1.5px solid #e2e8f0; border-radius: 8px;
     padding: 7px 12px; font-size: 0.88rem;
@@ -824,23 +835,23 @@ include 'includes/header.php';
                             <?php endif; ?>
                         </div>
                         <?php if (!empty($nr['status_note'])): ?>
-                            <div style="font-size:0.75rem;color:#ef4444;margin-top:4px;white-space:nowrap;">
+                            <div style="font-size:0.75rem;color:#ef4444;margin-top:4px;">
                                 <i class="bi bi-info-circle"></i> <?= htmlspecialchars($nr['status_note']) ?>
                             </div>
                         <?php endif; ?>
                     </td>
-                    <td>
-                        <?php if ($nr['water_prev'] !== null): ?>
-                            <span class="prev-chip"><?= number_format((float)$nr['water_prev'], 0) ?></span>
-                        <?php else: ?>
-                            <span style="color:#94a3b8;font-size:.8rem;">ไม่มีข้อมูล</span>
-                        <?php endif; ?>
-                    </td>
-                    <td colspan="2">
+                    <td class="col-prev">
                         <?php 
                         $is_paid = in_array($nr['payment_status'], ['pending', 'confirmed']);
                         ?>
-                        <form onsubmit="saveAdminMeter(this, event)" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                        <input type="number" name="water_prev" form="form-water-<?= $nr['room_id'] ?>" class="curr-input" style="width:90px;"
+                               value="<?= $nr['water_prev'] !== null ? (int)$nr['water_prev'] : '' ?>"
+                               placeholder="0" min="0" step="1" inputmode="numeric"
+                               oninput="calcCost(this, <?= $rateWater ?>)"
+                               <?= $is_paid ? 'disabled' : '' ?>>
+                    </td>
+                    <td colspan="2">
+                        <form id="form-water-<?= $nr['room_id'] ?>" onsubmit="saveAdminMeter(this, event)" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                             <input type="hidden" name="action"   value="admin_enter">
                             <input type="hidden" name="ajax"     value="1">
                             <input type="hidden" name="room_id"  value="<?= $nr['room_id'] ?>">
@@ -848,7 +859,7 @@ include 'includes/header.php';
                             <input type="number" name="water_curr" class="curr-input"
                                    value="<?= $nr['curr_val'] !== null ? (int)$nr['curr_val'] : '' ?>"
                                    placeholder="0" min="0" step="1" inputmode="numeric" required
-                                   oninput="calcCost(this, <?= $nr['water_prev'] !== null ? (int)$nr['water_prev'] : 0 ?>, <?= $rateWater ?>)"
+                                   oninput="calcCost(this, <?= $rateWater ?>)"
                                    <?= $is_paid ? 'disabled' : '' ?>>
                             <button type="submit" class="btn-admin-save" <?= $is_paid ? 'disabled style="background:#cbd5e1;cursor:not-allowed;"' : '' ?>>
                                 <?= $is_paid ? 'ชำระเงินแล้ว' : 'บันทึก' ?>
@@ -1000,10 +1011,11 @@ function closePhoto() {
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closePhoto(); });
 
-function calcCost(input, prev, rate) {
-    const form = input.closest('form');
+function calcCost(input, rate) {
+    const form = input.closest('form') || document.getElementById(input.getAttribute('form'));
+    if (!form) return;
     const preview = form.querySelector('.cost-preview');
-    const row = input.closest('tr');
+    const row = input.closest('tr') || form.closest('tr');
     const btn = form.querySelector('.btn-admin-save');
     const isPaid = btn && btn.innerText.includes('ชำระเงินแล้ว');
 
@@ -1014,18 +1026,23 @@ function calcCost(input, prev, rate) {
 
     if (!preview) return;
     
-    const currStr = input.value.trim();
+    const currInput = form.elements['water_curr'];
+    const prevInput = form.elements['water_prev'];
+    
+    const currStr = currInput ? currInput.value.trim() : '';
     if (currStr === '') {
         preview.innerHTML = '';
-        row.style.background = '';
+        if (row) row.style.background = '';
         if (btn) btn.disabled = true;
         return;
     }
 
     const curr = parseInt(currStr);
+    const prev = prevInput && prevInput.value.trim() !== '' ? parseInt(prevInput.value.trim()) : 0;
+
     if (isNaN(curr) || curr < prev) {
-        preview.innerHTML = '<span style="color:#ef4444;">ค่ามิเตอร์น้อยกว่าครั้งก่อน หรือไม่ถูกต้อง</span>';
-        row.style.background = '#fee2e2';
+        preview.innerHTML = '<span style="color:#ef4444;">ค่าน้ำน้อยกว่าครั้งก่อน ไม่ถูกต้อง</span>';
+        if (row) row.style.background = '#fee2e2';
         if (btn) btn.disabled = true;
         return;
     }

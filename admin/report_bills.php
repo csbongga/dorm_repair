@@ -161,9 +161,14 @@ require_once 'includes/header.php';
         <h1 class="h3 mb-1" style="font-weight: 700; color: #1e293b;">สรุปค่าน้ำค่าไฟ</h1>
         <p class="text-muted mb-0">รายงานยอดค่าน้ำค่าไฟแยกตามหอพักและตรวจสอบห้องที่ค้างชำระ</p>
     </div>
-    <button class="btn btn-primary hide-on-print" onclick="window.print()">
-        <i class="bi bi-printer-fill me-2"></i>พิมพ์รายงาน
-    </button>
+    <div>
+        <button class="btn btn-success hide-on-print me-2" onclick="exportExcel()">
+            <i class="bi bi-file-earmark-excel-fill me-2"></i>ส่งออก Excel
+        </button>
+        <button class="btn btn-primary hide-on-print" onclick="window.print()">
+            <i class="bi bi-printer-fill me-2"></i>พิมพ์สรุป
+        </button>
+    </div>
 </div>
 
 <div class="summary-card p-4 mb-4 form-filter hide-on-print">
@@ -202,7 +207,7 @@ require_once 'includes/header.php';
                         <th class="text-end">ค่าไฟรวม</th>
                         <th class="text-end" style="color:#334155;">รวม (ปกติ)</th>
                         <th class="text-end hide-on-print">ค่าปรับ</th>
-                        <th class="text-end" style="color:#16a34a;">รวม (สุทธิ)</th>
+                        <th class="text-end hide-on-print" style="color:#16a34a;">รวม (สุทธิ)</th>
                         <th class="col-status">สถานะการชำระเงิน</th>
                         <th class="text-center col-unpaid">ค้างชำระ</th>
                     </tr>
@@ -235,7 +240,7 @@ require_once 'includes/header.php';
                         <td class="text-end"><?= number_format($eAmt, 2) ?></td>
                         <td class="text-end" style="font-weight:600; color:#334155;"><?= number_format($totNormal, 2) ?></td>
                         <td class="text-end text-danger hide-on-print"><?= $fAmt > 0 ? number_format($fAmt, 2) : '-' ?></td>
-                        <td class="text-end" style="font-weight:700; color:#16a34a;"><?= number_format($tot, 2) ?></td>
+                        <td class="text-end hide-on-print" style="font-weight:700; color:#16a34a;"><?= number_format($tot, 2) ?></td>
                         <td class="col-status">
                             <div class="progress-bar-bg">
                                 <div class="progress-bar-fill" style="width: <?= $pct ?>%;"></div>
@@ -263,7 +268,7 @@ require_once 'includes/header.php';
                         <td class="text-end py-3 text-warning"><?= number_format($gtElec, 2) ?></td>
                         <td class="text-end py-3" style="font-weight:600; color:#334155;"><?= number_format($gtNormal, 2) ?></td>
                         <td class="text-end py-3 text-danger hide-on-print"><?= number_format($gtFine, 2) ?></td>
-                        <td class="text-end py-3 text-success fs-5"><?= number_format($gtTotal, 2) ?></td>
+                        <td class="text-end py-3 text-success fs-5 hide-on-print"><?= number_format($gtTotal, 2) ?></td>
                         <td class="col-status"></td>
                         <td class="col-unpaid"></td>
                     </tr>
@@ -427,6 +432,26 @@ function renderUnpaidList() {
 
 function escapeHtml(str) {
     return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function exportExcel() {
+    let uri = 'data:application/vnd.ms-excel;base64,',
+        template = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="UTF-8"><!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>{worksheet}</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]--></head><body><table>{table}</table></body></html>',
+        base64 = function(s) { return window.btoa(unescape(encodeURIComponent(s))) },
+        format = function(s, c) { return s.replace(/{(\w+)}/g, function(m, p) { return c[p]; }) }
+        
+    let table = document.querySelector('.table-summary').cloneNode(true);
+    
+    // Remove unwanted columns from the cloned table
+    table.querySelectorAll('.col-status, .col-unpaid, .show-on-print').forEach(el => el.remove());
+    table.querySelectorAll('.hide-on-print').forEach(el => el.classList.remove('hide-on-print'));
+    
+    let ctx = { worksheet: 'สรุปยอดบิล', table: table.innerHTML };
+    let link = document.createElement("a");
+    let cycleLabel = document.querySelector('select[name="cycle_id"] option:checked').innerText.trim();
+    link.download = `สรุปยอดบิล_${cycleLabel}.xls`;
+    link.href = uri + base64(format(template, ctx));
+    link.click();
 }
 </script>
 

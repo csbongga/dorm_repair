@@ -246,7 +246,7 @@ require_once 'includes/header.php';
                         <th class="text-end">ค่าไฟรวม</th>
                         <th class="text-end" style="color:#334155;">รวม (ปกติ)</th>
                         <th class="text-end hide-on-print">ค่าปรับ</th>
-                        <th class="text-end" style="color:#16a34a;">รวม (สุทธิ)</th>
+                        <th class="text-end hide-on-print" style="color:#16a34a;">รวม (สุทธิ)</th>
                         <th class="col-status">สถานะการชำระเงิน</th>
                         <th class="text-center col-unpaid">ค้างชำระ</th>
                     </tr>
@@ -279,7 +279,7 @@ require_once 'includes/header.php';
                         <td class="text-end"><?= number_format($eAmt, 2) ?></td>
                         <td class="text-end" style="font-weight:600; color:#334155;"><?= number_format($totNormal, 2) ?></td>
                         <td class="text-end text-danger hide-on-print"><?= $fAmt > 0 ? number_format($fAmt, 2) : '-' ?></td>
-                        <td class="text-end" style="font-weight:700; color:#16a34a;"><?= number_format($tot, 2) ?></td>
+                        <td class="text-end hide-on-print" style="font-weight:700; color:#16a34a;"><?= number_format($tot, 2) ?></td>
                         <td class="col-status">
                             <div class="progress-bar-bg">
                                 <div class="progress-bar-fill" style="width: <?= $pct ?>%;"></div>
@@ -307,7 +307,7 @@ require_once 'includes/header.php';
                         <td class="text-end py-3 text-warning"><?= number_format($gtElec, 2) ?></td>
                         <td class="text-end py-3" style="font-weight:600; color:#334155;"><?= number_format($gtNormal, 2) ?></td>
                         <td class="text-end py-3 text-danger hide-on-print"><?= number_format($gtFine, 2) ?></td>
-                        <td class="text-end py-3 text-success fs-5"><?= number_format($gtTotal, 2) ?></td>
+                        <td class="text-end py-3 text-success fs-5 hide-on-print"><?= number_format($gtTotal, 2) ?></td>
                         <td class="col-status"></td>
                         <td class="col-unpaid"></td>
                     </tr>

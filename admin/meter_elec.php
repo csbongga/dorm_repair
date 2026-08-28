@@ -16,29 +16,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['ajax'])) {
 
     if ($room_id_p > 0 && is_numeric($elec_curr) && $cycle_id_p !== '') {
         try {
-            // ดึง elec_prev
-            try {
-                $prevStmt = $pdo->prepare("
-                    SELECT COALESCE(
-                        (SELECT bm2.elec_curr
-                         FROM bill_meters bm2
-                         WHERE bm2.room_id = :rid
-                           AND bm2.elec_entered = 1
-                           AND bm2.cycle_id != :cid
-                         ORDER BY bm2.cycle_id DESC LIMIT 1),
-                        (SELECT r.elec_meter_init FROM rooms r WHERE r.id = :rid2)
-                    ) AS elec_prev
-                ");
-                $prevStmt->execute(['rid' => $room_id_p, 'cid' => $cycle_id_p, 'rid2' => $room_id_p]);
-                $elec_prev = $prevStmt->fetchColumn() ?: null;
-            } catch (PDOException $e2) {
-                $prevStmt = $pdo->prepare("
-                    SELECT elec_curr FROM bill_meters
-                    WHERE room_id = ? AND elec_entered = 1 AND cycle_id != ?
-                    ORDER BY cycle_id DESC LIMIT 1
-                ");
-                $prevStmt->execute([$room_id_p, $cycle_id_p]);
-                $elec_prev = $prevStmt->fetchColumn() ?: null;
+            $elec_prev_post = isset($_POST['elec_prev']) && $_POST['elec_prev'] !== '' ? trim($_POST['elec_prev']) : null;
+            
+            if ($elec_prev_post !== null && is_numeric($elec_prev_post)) {
+                $elec_prev = $elec_prev_post;
+            } else {
+                // ดึง elec_prev
+                try {
+                    $prevStmt = $pdo->prepare("
+                        SELECT COALESCE(
+                            (SELECT bm2.elec_curr
+                             FROM bill_meters bm2
+                             WHERE bm2.room_id = :rid
+                               AND bm2.elec_entered = 1
+                               AND bm2.cycle_id != :cid
+                             ORDER BY bm2.cycle_id DESC LIMIT 1),
+                            (SELECT r.elec_meter_init FROM rooms r WHERE r.id = :rid2)
+                        ) AS elec_prev
+                    ");
+                    $prevStmt->execute(['rid' => $room_id_p, 'cid' => $cycle_id_p, 'rid2' => $room_id_p]);
+                    $elec_prev = $prevStmt->fetchColumn() ?: null;
+                } catch (PDOException $e2) {
+                    $prevStmt = $pdo->prepare("
+                        SELECT elec_curr FROM bill_meters
+                        WHERE room_id = ? AND elec_entered = 1 AND cycle_id != ?
+                        ORDER BY cycle_id DESC LIMIT 1
+                    ");
+                    $prevStmt->execute([$room_id_p, $cycle_id_p]);
+                    $elec_prev = $prevStmt->fetchColumn() ?: null;
+                }
             }
 
             $ex = $pdo->prepare("SELECT id FROM bill_meters WHERE cycle_id = ? AND room_id = ? LIMIT 1");
@@ -103,6 +109,7 @@ if ($cycle_id) {
         $stmt = $pdo->prepare("
             SELECT r.id AS room_id, r.room_number, r.status,
                    COALESCE(
+                       (SELECT bm_cur0.elec_prev FROM bill_meters bm_cur0 WHERE bm_cur0.room_id = r.id AND bm_cur0.cycle_id = :cid0),
                        (SELECT bm2.elec_curr
                         FROM bill_meters bm2
                         WHERE bm2.room_id = r.id AND bm2.elec_entered = 1
@@ -122,6 +129,7 @@ if ($cycle_id) {
             ORDER BY r.room_number ASC
         ");
         $stmt->execute([
+            'cid0'    => $cycle_id,
             'cid'     => $cycle_id,
             'cid2'    => $cycle_id,
             'cid3'    => $cycle_id,
@@ -241,6 +249,15 @@ $extra_head = <<<'CSS'
 .empty-state { text-align: center; padding: 60px 20px; color: #94a3b8; }
 .empty-state i { font-size: 3rem; margin-bottom: 12px; display: block; }
 .empty-state h5 { font-weight: 600; color: #475569; margin-bottom: 6px; }
+
+.col-room { width: 1%; }
+.col-prev { width: 1%; white-space: nowrap; }
+@media (max-width: 768px) {
+    .enter-table th, .enter-table td { padding: 6px 2px; font-size: 0.8rem; }
+    .curr-input { width: 70px !important; padding: 4px 6px !important; font-size: 0.85rem !important; }
+    .btn-save { padding: 6px 8px; font-size: 0.75rem; }
+    .room-col-flex { flex-direction: column !important; align-items: flex-start !important; gap: 4px !important; }
+}
 </style>
 CSS;
 
@@ -340,8 +357,8 @@ include 'includes/header.php';
         <table class="enter-table">
             <thead>
                 <tr>
-                    <th>ห้อง</th>
-                    <th>เลขครั้งก่อน</th>
+                    <th class="col-room">ห้อง</th>
+                    <th class="col-prev">เลขครั้งก่อน</th>
                     <th>เลขปัจจุบัน & บันทึก</th>
                 </tr>
             </thead>
@@ -349,7 +366,7 @@ include 'includes/header.php';
             <?php foreach ($allRoomsList as $nr): ?>
                 <tr id="elecrow-<?= $nr['room_id'] ?>">
                     <td>
-                        <div style="display:inline-flex; align-items:center; gap:8px;">
+                        <div class="room-col-flex" style="display:inline-flex; align-items:center; gap:8px;">
                             <span class="room-pill"><?= htmlspecialchars($nr['room_number']) ?></span>
                             <?php 
                             $sText2 = $nr['status'] ?? 'พร้อมใช้งาน';
@@ -362,31 +379,31 @@ include 'includes/header.php';
                         </div>
                     </td>
                     <td>
-                        <?php if ($nr['elec_prev'] !== null): ?>
-                            <span class="prev-chip"><?= number_format((float)$nr['elec_prev'], 0) ?></span>
-                        <?php else: ?>
-                            <span style="color:#94a3b8;font-size:.8rem;">ไม่มีข้อมูล</span>
-                        <?php endif; ?>
-                    </td>
-                    <td>
                         <?php 
                         $is_paid = in_array($nr['payment_status'], ['pending', 'confirmed']);
                         ?>
-                        <form onsubmit="saveElec(this, event)" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                        <input type="number" name="elec_prev" form="form-elec-<?= $nr['room_id'] ?>" class="curr-input" style="width:90px;"
+                               value="<?= $nr['elec_prev'] !== null ? (int)$nr['elec_prev'] : '' ?>"
+                               placeholder="0" min="0" step="1" inputmode="numeric"
+                               oninput="calcCost(this, <?= $rateElec ?>)"
+                               <?= $is_paid ? 'disabled' : '' ?>>
+                    </td>
+                    <td>
+                        <form id="form-elec-<?= $nr['room_id'] ?>" onsubmit="saveElec(this, event)" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                             <input type="hidden" name="room_id"  value="<?= $nr['room_id'] ?>">
                             <input type="hidden" name="cycle_id" value="<?= htmlspecialchars($cycle_id) ?>">
                             <input type="hidden" name="ajax"     value="1">
                             <input type="number" name="elec_curr" class="curr-input"
                                    value="<?= $nr['curr_val'] !== null ? (int)$nr['curr_val'] : '' ?>"
                                    placeholder="0" min="0" step="1" inputmode="numeric" required
-                                   oninput="calcCost(this, <?= $nr['elec_prev'] !== null ? (int)$nr['elec_prev'] : 0 ?>, <?= $rateElec ?>)"
+                                   oninput="calcCost(this, <?= $rateElec ?>)"
                                    <?= $is_paid ? 'disabled' : '' ?>>
                             <button type="submit" class="btn-save" <?= $is_paid ? 'disabled style="background:#cbd5e1;cursor:not-allowed;"' : '' ?>>
                                 <?= $is_paid ? 'ชำระเงินแล้ว' : 'บันทึก' ?>
                             </button>
                             <div class="cost-preview" style="font-size:0.85rem;color:#64748b;margin-left:4px;min-width:100px;">
                                 <?php if ($nr['curr_val'] !== null && $nr['elec_prev'] !== null && $nr['curr_val'] >= $nr['elec_prev']): ?>
-                                    ใช้ <?= (int)$nr['curr_val'] - (int)$nr['elec_prev'] ?> หน่วย (<?= number_format(((int)$nr['curr_val'] - (int)$nr['elec_prev']) * $rateElec, 0) ?> บ.)
+                                    <?= (int)$nr['curr_val'] - (int)$nr['elec_prev'] ?> น. (<?= number_format(((int)$nr['curr_val'] - (int)$nr['elec_prev']) * $rateElec, 0) ?> บ.)
                                 <?php endif; ?>
                             </div>
                         </form>
@@ -402,8 +419,10 @@ include 'includes/header.php';
 <?php
 $extra_scripts = <<<'JS'
 <script>
-function calcCost(input, prev, rate) {
-    const form = input.closest('form');
+function calcCost(input, rate) {
+    const form = input.form || input.closest('form');
+    if (!form) return;
+    
     const preview = form.querySelector('.cost-preview');
     const row = input.closest('tr');
     const btn = form.querySelector('.btn-save');
@@ -416,7 +435,10 @@ function calcCost(input, prev, rate) {
 
     if (!preview) return;
     
-    const currStr = input.value.trim();
+    const currInput = form.elements['elec_curr'];
+    const prevInput = form.elements['elec_prev'];
+    
+    const currStr = currInput.value.trim();
     if (currStr === '') {
         preview.innerHTML = '';
         row.style.background = '';
@@ -425,6 +447,8 @@ function calcCost(input, prev, rate) {
     }
 
     const curr = parseInt(currStr);
+    const prev = parseInt(prevInput.value.trim()) || 0;
+
     if (isNaN(curr) || curr < prev) {
         preview.innerHTML = '<span style="color:#ef4444;">ค่ามิเตอร์น้อยกว่าครั้งก่อน หรือไม่ถูกต้อง</span>';
         row.style.background = '#fee2e2';
@@ -433,18 +457,18 @@ function calcCost(input, prev, rate) {
     }
     
     const units = curr - prev;
-    const cost = units * rate;
+    const cost = Math.round(units * rate);
     
     if (cost > 1000) {
-        preview.innerHTML = `<span style="color:#ef4444;">ใช้ไป ${units} หน่วย (${cost.toLocaleString()} บ.) - ค่าไฟมากกว่าปกติ</span>`;
+        preview.innerHTML = `<span style="color:#ef4444;">${units} น. (${cost.toLocaleString()} บ.) - ค่าไฟมากกว่าปกติ</span>`;
         row.style.background = '#fee2e2';
         if (btn) btn.disabled = true;
     } else if (cost === 0) {
-        preview.innerHTML = `<span style="color:#ef4444;">ใช้ไป ${units} หน่วย (${cost.toLocaleString()} บ.) - ค่าไฟเป็น 0</span>`;
+        preview.innerHTML = `<span style="color:#ef4444;">${units} น. (${cost.toLocaleString()} บ.) - ค่าไฟเป็น 0</span>`;
         row.style.background = '#fee2e2';
         if (btn) btn.disabled = true;
     } else {
-        preview.innerHTML = `ใช้ไป ${units} หน่วย (${cost.toLocaleString()} บ.)`;
+        preview.innerHTML = `${units} น. (${cost.toLocaleString()} บ.)`;
         row.style.background = '';
         if (btn) btn.disabled = false;
     }
