@@ -877,7 +877,7 @@ include 'includes/header.php';
                             </button>
                             <div class="cost-preview" style="font-size:0.85rem;color:#64748b;margin-left:4px;min-width:100px;">
                                 <?php if ($nr['curr_val'] !== null && $nr['water_prev'] !== null && $nr['curr_val'] >= $nr['water_prev']): ?>
-                                    ใช้ <?= (int)$nr['curr_val'] - (int)$nr['water_prev'] ?> หน่วย (<?= number_format(((int)$nr['curr_val'] - (int)$nr['water_prev']) * $rateWater, 0) ?> บ.)
+                                    <?= (int)$nr['curr_val'] - (int)$nr['water_prev'] ?> น. (<?= number_format(((int)$nr['curr_val'] - (int)$nr['water_prev']) * $rateWater, 0) ?> บ.)
                                 <?php endif; ?>
                             </div>
                         </form>
@@ -1062,15 +1062,15 @@ function calcCost(input, rate) {
     const cost = units * rate;
     
     if (cost > 1000) {
-        preview.innerHTML = `<span style="color:#ef4444;">ใช้ไป ${units} หน่วย (${cost.toLocaleString()} บ.) - ค่าน้ำมากกว่าปกติ</span>`;
+        preview.innerHTML = `<span style="color:#ef4444;">${units} น. (${cost.toLocaleString()} บ.) - ค่าน้ำมากกว่าปกติ</span>`;
         row.style.background = '#fee2e2';
         if (btn) btn.disabled = true;
     } else if (cost === 0) {
-        preview.innerHTML = `<span style="color:#ef4444;">ใช้ไป ${units} หน่วย (${cost.toLocaleString()} บ.) - ค่าน้ำเป็น 0</span>`;
+        preview.innerHTML = `<span style="color:#ef4444;">${units} น. (${cost.toLocaleString()} บ.) - ค่าน้ำเป็น 0</span>`;
         row.style.background = '#fee2e2';
         if (btn) btn.disabled = true;
     } else {
-        preview.innerHTML = `ใช้ไป ${units} หน่วย (${cost.toLocaleString()} บ.)`;
+        preview.innerHTML = `${units} น. (${cost.toLocaleString()} บ.)`;
         row.style.background = '';
         if (btn) btn.disabled = false;
     }
