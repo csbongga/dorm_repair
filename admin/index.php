@@ -108,7 +108,7 @@ if ($cycle_id) {
         JOIN rooms r ON r.id = bm.room_id
         WHERE bm.cycle_id = ?
           AND (bm.payment_status IS NULL OR bm.payment_status != 'confirmed')
-          AND EXISTS (SELECT 1 FROM students s WHERE s.room_id = r.id)
+          AND r.status IN ('พร้อมใช้งาน', 'ห้องว่าง')
     ");
     $mu->execute([$cycle_id]); $meterUnpaid = (int)$mu->fetchColumn();
 
@@ -117,7 +117,7 @@ if ($cycle_id) {
         FROM bill_meters bm
         JOIN rooms r ON r.id = bm.room_id
         WHERE bm.cycle_id = ?
-          AND EXISTS (SELECT 1 FROM students s WHERE s.room_id = r.id)
+          AND r.status IN ('พร้อมใช้งาน', 'ห้องว่าง')
     ");
     $mtot->execute([$cycle_id]); $meterTotalOcc = (int)$mtot->fetchColumn();
 }
@@ -171,7 +171,7 @@ $rate = $stats['total'] > 0 ? round($stats['completed'] / $stats['total'] * 100)
         </a>
     </div>
     <div class="col-6 col-md-3">
-        <a href="report_bills.php" class="stat-card d-block text-decoration-none">
+        <a href="report_unpaid_rooms.php" class="stat-card d-block text-decoration-none">
             <div class="stat-icon" style="background:#fff1f2; color:#e11d48;">
                 <i class="bi bi-exclamation-circle-fill"></i>
             </div>

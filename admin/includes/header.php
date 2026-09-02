@@ -504,6 +504,9 @@
         <a href="report_meter_usage.php" class="nav-item <?= ($current_page ?? '') === 'report_meter_usage' ? 'active' : '' ?>">
             <i class="bi bi-table"></i> ตารางการใช้น้ำ/ไฟ
         </a>
+        <a href="report_unpaid_rooms.php" class="nav-item <?= ($current_page ?? '') === 'report_unpaid_rooms' ? 'active' : '' ?>">
+            <i class="bi bi-wallet2"></i> ห้องที่ค้างชำระ
+        </a>
 
         <div class="sidebar-section-label">ตั้งค่า</div>
         <a href="bill_settings.php" class="nav-item <?= ($current_page ?? '') === 'bill_settings' ? 'active' : '' ?>">
