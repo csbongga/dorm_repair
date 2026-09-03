@@ -108,7 +108,7 @@ if ($cycle_id) {
         JOIN rooms r ON r.id = bm.room_id
         WHERE bm.cycle_id = ?
           AND (bm.payment_status IS NULL OR bm.payment_status != 'confirmed')
-          AND r.status IN ('พร้อมใช้งาน', 'ห้องว่าง')
+          AND r.status = 'พร้อมใช้งาน'
     ");
     $mu->execute([$cycle_id]); $meterUnpaid = (int)$mu->fetchColumn();
 
@@ -117,7 +117,7 @@ if ($cycle_id) {
         FROM bill_meters bm
         JOIN rooms r ON r.id = bm.room_id
         WHERE bm.cycle_id = ?
-          AND r.status IN ('พร้อมใช้งาน', 'ห้องว่าง')
+          AND r.status = 'พร้อมใช้งาน'
     ");
     $mtot->execute([$cycle_id]); $meterTotalOcc = (int)$mtot->fetchColumn();
 }
