@@ -72,7 +72,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             ) AS water_prev
                         ");
                         $prevStmt->execute(['rid0' => $room_id_p, 'cid0' => $cycle_id_p, 'rid' => $room_id_p, 'cid' => $cycle_id_p, 'rid2' => $room_id_p]);
-                        $water_prev = $prevStmt->fetchColumn() ?: null;
+                        $prevVal    = $prevStmt->fetchColumn();
+                        $water_prev = ($prevVal !== false && $prevVal !== null) ? $prevVal : null;
                     } catch (PDOException $e2) {
                         $prevStmt = $pdo->prepare("
                             SELECT water_curr FROM bill_meters
@@ -80,7 +81,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             ORDER BY cycle_id DESC LIMIT 1
                         ");
                         $prevStmt->execute([$room_id_p, $cycle_id_p]);
-                        $water_prev = $prevStmt->fetchColumn() ?: null;
+                        $prevVal    = $prevStmt->fetchColumn();
+                        $water_prev = ($prevVal !== false && $prevVal !== null) ? $prevVal : null;
                     }
                 }
 
@@ -1059,14 +1061,10 @@ function calcCost(input, rate) {
     }
     
     const units = curr - prev;
-    const cost = units * rate;
+    const cost = Math.round(units * rate);
     
     if (cost > 1000) {
         preview.innerHTML = `<span style="color:#ef4444;">${units} น. (${cost.toLocaleString()} บ.) - ค่าน้ำมากกว่าปกติ</span>`;
-        row.style.background = '#fee2e2';
-        if (btn) btn.disabled = true;
-    } else if (cost === 0) {
-        preview.innerHTML = `<span style="color:#ef4444;">${units} น. (${cost.toLocaleString()} บ.) - ค่าน้ำเป็น 0</span>`;
         row.style.background = '#fee2e2';
         if (btn) btn.disabled = true;
     } else {
@@ -1076,7 +1074,7 @@ function calcCost(input, rate) {
     }
     
     // สำหรับ filter แถวที่มีปัญหา
-    if (cost > 1000 || cost === 0) {
+    if (cost > 1000) {
         row.classList.add('has-issue');
         if (typeof showingOnlyIssues !== 'undefined' && showingOnlyIssues) {
             row.style.display = '';

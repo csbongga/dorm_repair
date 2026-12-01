@@ -35,7 +35,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['ajax'])) {
                         ) AS elec_prev
                     ");
                     $prevStmt->execute(['rid' => $room_id_p, 'cid' => $cycle_id_p, 'rid2' => $room_id_p]);
-                    $elec_prev = $prevStmt->fetchColumn() ?: null;
+                    $prevVal   = $prevStmt->fetchColumn();
+                    $elec_prev = ($prevVal !== false && $prevVal !== null) ? $prevVal : null;
                 } catch (PDOException $e2) {
                     $prevStmt = $pdo->prepare("
                         SELECT elec_curr FROM bill_meters
@@ -43,7 +44,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['ajax'])) {
                         ORDER BY cycle_id DESC LIMIT 1
                     ");
                     $prevStmt->execute([$room_id_p, $cycle_id_p]);
-                    $elec_prev = $prevStmt->fetchColumn() ?: null;
+                    $prevVal   = $prevStmt->fetchColumn();
+                    $elec_prev = ($prevVal !== false && $prevVal !== null) ? $prevVal : null;
                 }
             }
 
@@ -463,10 +465,6 @@ function calcCost(input, rate) {
         preview.innerHTML = `<span style="color:#ef4444;">${units} น. (${cost.toLocaleString()} บ.) - ค่าไฟมากกว่าปกติ</span>`;
         row.style.background = '#fee2e2';
         if (btn) btn.disabled = true;
-    } else if (cost === 0) {
-        preview.innerHTML = `<span style="color:#ef4444;">${units} น. (${cost.toLocaleString()} บ.) - ค่าไฟเป็น 0</span>`;
-        row.style.background = '#fee2e2';
-        if (btn) btn.disabled = true;
     } else {
         preview.innerHTML = `${units} น. (${cost.toLocaleString()} บ.)`;
         row.style.background = '';
@@ -474,7 +472,7 @@ function calcCost(input, rate) {
     }
     
     // สำหรับ filter แถวที่มีปัญหา
-    if (cost > 1000 || cost === 0) {
+    if (cost > 1000) {
         row.classList.add('has-issue');
         if (typeof showingOnlyIssues !== 'undefined' && showingOnlyIssues) {
             row.style.display = '';

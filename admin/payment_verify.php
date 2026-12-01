@@ -424,8 +424,9 @@ include 'includes/header.php';
     $eAmt   = $p['elec_amt'] !== null ? (float)$p['elec_amt'] : (($eUnits !== null && $rateElec > 0) ? $eUnits * $rateElec : null);
     $fine   = $p['water_fine'] !== null ? (float)$p['water_fine'] : 0;
 
-    $total    = ($wAmt ?? 0) + ($eAmt ?? 0) + $fine;
-    $slipUrl  = $p['payment_slip'] ? '../' . htmlspecialchars($p['payment_slip']) : null;
+    $total      = ($wAmt ?? 0) + ($eAmt ?? 0) + $fine;
+    $isZeroBill = ($wAmt !== null && $eAmt !== null && round($total, 2) == 0);
+    $slipUrl    = $p['payment_slip'] ? '../' . htmlspecialchars($p['payment_slip']) : null;
 ?>
 <div class="col-12 col-xl-6">
     <div class="pay-card">
@@ -437,7 +438,7 @@ include 'includes/header.php';
                 <div class="pc-name"><?= htmlspecialchars($p['student_name'] ?? 'ไม่ระบุชื่อ') ?></div>
                 <div class="pc-time">
                     <?= htmlspecialchars($p['cycle_label'] ?? '') ?>
-                    · ส่งสลิปเมื่อ <?= shortDate($p['payment_submitted_at']) ?>
+                    · <?= $isZeroBill ? 'ส่งภาพเหตุผลเมื่อ' : 'ส่งสลิปเมื่อ' ?> <?= shortDate($p['payment_submitted_at']) ?>
                 </div>
             </div>
             <span class="pc-dorm"><?= htmlspecialchars($p['dorm_name']) ?></span>
@@ -449,15 +450,15 @@ include 'includes/header.php';
             <!-- slip image -->
             <div class="slip-box">
                 <?php if ($slipUrl): ?>
-                    <img src="<?= $slipUrl ?>" alt="สลิปโอนเงิน"
+                    <img src="<?= $slipUrl ?>" alt="<?= $isZeroBill ? 'ภาพเหตุผล' : 'สลิปโอนเงิน' ?>"
                          onclick="openPhoto('<?= $slipUrl ?>')">
                 <?php else: ?>
                     <div class="no-slip">
                         <i class="bi bi-image-fill"></i>
-                        ไม่มีสลิป
+                        <?= $isZeroBill ? 'ไม่มีภาพเหตุผล' : 'ไม่มีสลิป' ?>
                     </div>
                 <?php endif; ?>
-                <div class="slip-label">สลิปจากผู้เช่า</div>
+                <div class="slip-label"><?= $isZeroBill ? 'ภาพเหตุผล (ยอด 0 บาท)' : 'สลิปจากผู้เช่า' ?></div>
             </div>
 
             <!-- bill summary -->
@@ -494,6 +495,9 @@ include 'includes/header.php';
                     <tr>
                         <td class="td-total-label" style="background:#f0fdf4;border-radius:8px 0 0 8px;padding:10px !important;">
                             <i class="bi bi-receipt-cutoff me-1"></i>รวมทั้งหมด
+                            <?php if ($isZeroBill): ?>
+                                <div style="font-size:0.72rem;font-weight:500;color:#0284c7;margin-top:2px;">(แนบภาพเหตุผลแทนสลิป)</div>
+                            <?php endif; ?>
                         </td>
                         <td class="td-total" style="border-radius:0 8px 8px 0;">
                             ฿<?= number_format($total, 0) ?>
@@ -506,12 +510,12 @@ include 'includes/header.php';
         <!-- footer -->
         <div class="pc-footer">
             <button class="btn-reject"
-                    onclick="openReject(<?= $p['id'] ?>, '<?= htmlspecialchars($p['room_number']) ?>')">
+                    onclick="openReject(<?= $p['id'] ?>, '<?= htmlspecialchars($p['room_number']) ?>', <?= $isZeroBill ? 'true' : 'false' ?>)">
                 <i class="bi bi-x-circle"></i> ตีกลับ
             </button>
             <button class="btn-confirm"
-                    onclick="confirmPayment(<?= $p['id'] ?>, '<?= htmlspecialchars($p['room_number']) ?>', <?= (int)round($total) ?>, '<?= $slipUrl ? $slipUrl : '' ?>')">
-                <i class="bi bi-check-circle"></i> ยืนยันรับเงิน
+                    onclick="confirmPayment(<?= $p['id'] ?>, '<?= htmlspecialchars($p['room_number']) ?>', <?= (int)round($total) ?>, '<?= $slipUrl ? $slipUrl : '' ?>', <?= $isZeroBill ? 'true' : 'false' ?>)">
+                <i class="bi bi-check-circle"></i> <?= $isZeroBill ? 'ยืนยันยอด 0 บาท' : 'ยืนยันรับเงิน' ?>
             </button>
         </div>
 
@@ -558,20 +562,24 @@ window.addEventListener("beforeunload", function () {
     sessionStorage.setItem('scrollpos_payment_verify', window.scrollY);
 });
 
-function confirmPayment(id, room, total, slipUrl) {
+function confirmPayment(id, room, total, slipUrl, isZeroBill = false) {
     let imgHtml = '';
     if (slipUrl) {
         imgHtml = `<div style="text-align:center; margin-top: 15px;">
-                       <img src="${slipUrl}" style="max-height: 250px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);" alt="สลิปโอนเงิน">
+                       <img src="${slipUrl}" style="max-height: 250px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);" alt="${isZeroBill ? 'ภาพเหตุผล' : 'สลิปโอนเงิน'}">
                    </div>`;
     }
 
     Swal.fire({
-        title: 'ยืนยันรับเงิน?',
-        html: `ห้อง <strong>${room}</strong><br>ยอด <strong style="color:#16a34a;">฿${total.toLocaleString()}</strong> — ยืนยันว่าได้รับเงินแล้ว? ${imgHtml}`,
+        title: isZeroBill ? 'ยืนยันยอด 0 บาท?' : 'ยืนยันรับเงิน?',
+        html: isZeroBill
+            ? `ห้อง <strong>${room}</strong><br>ยอด <strong style="color:#16a34a;">฿0</strong> — ยืนยันว่าตรวจสอบภาพเหตุผลแล้ว? ${imgHtml}`
+            : `ห้อง <strong>${room}</strong><br>ยอด <strong style="color:#16a34a;">฿${total.toLocaleString()}</strong> — ยืนยันว่าได้รับเงินแล้ว? ${imgHtml}`,
         icon: 'question',
         showCancelButton: true,
-        confirmButtonText: '<i class="bi bi-check-circle me-1"></i>ยืนยันรับเงิน',
+        confirmButtonText: isZeroBill
+            ? '<i class="bi bi-check-circle me-1"></i>ยืนยันยอด 0 บาท'
+            : '<i class="bi bi-check-circle me-1"></i>ยืนยันรับเงิน',
         cancelButtonText: 'ยกเลิก',
         confirmButtonColor: '#16a34a',
         cancelButtonColor: '#94a3b8',
@@ -583,11 +591,11 @@ function confirmPayment(id, room, total, slipUrl) {
     });
 }
 
-function openReject(id, room) {
+function openReject(id, room, isZeroBill = false) {
     Swal.fire({
-        title: 'ตีกลับสลิป',
+        title: isZeroBill ? 'ตีกลับภาพเหตุผล' : 'ตีกลับสลิป',
         html: `ห้อง <strong>${room}</strong><br>
-               <p style="font-size:.88rem;color:#64748b;margin:8px 0;">ผู้เช่าจะต้องอัปโหลดสลิปใหม่อีกครั้ง</p>`,
+               <p style="font-size:.88rem;color:#64748b;margin:8px 0;">${isZeroBill ? 'ผู้เช่าจะต้องอัปโหลดภาพเหตุผลใหม่อีกครั้ง' : 'ผู้เช่าจะต้องอัปโหลดสลิปใหม่อีกครั้ง'}</p>`,
         icon: 'warning',
         showCancelButton: true,
         confirmButtonText: '<i class="bi bi-arrow-counterclockwise me-1"></i>ตีกลับ',

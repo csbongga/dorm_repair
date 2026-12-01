@@ -162,9 +162,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['action'] ?? '') === 'get_met
             }
             $submission = $subStmt->fetch() ?: null;
 
-            // ดึงค่ามิเตอร์รอบที่แล้ว — ถ้าไม่มีใน bill_meters ให้ fallback ไป water_meter_init
+            // ดึงค่ามิเตอร์รอบที่แล้ว — ยึด water_prev ของรอบปัจจุบันก่อน (กรณีแอดมินแก้เอง) แล้วจึง fallback ไปรอบก่อน / water_meter_init
             $prevStmt = $pdo->prepare("
                 SELECT COALESCE(
+                    (SELECT bm0.water_prev FROM bill_meters bm0 WHERE bm0.room_id = :rid0 AND bm0.cycle_id = :cid0),
                     (SELECT bm2.water_curr
                      FROM bill_meters bm2
                      WHERE bm2.room_id = :rid
@@ -174,8 +175,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['action'] ?? '') === 'get_met
                     (SELECT r.water_meter_init FROM rooms r WHERE r.id = :rid2)
                 ) AS water_prev
             ");
-            $prevStmt->execute(['rid' => $room_id, 'cid' => $cycleRow['id'], 'rid2' => $room_id]);
-            $waterPrev = $prevStmt->fetchColumn() ?: null;
+            $prevStmt->execute(['rid0' => $room_id, 'cid0' => $cycleRow['id'], 'rid' => $room_id, 'cid' => $cycleRow['id'], 'rid2' => $room_id]);
+            $prevVal   = $prevStmt->fetchColumn();
+            $waterPrev = ($prevVal !== false && $prevVal !== null) ? $prevVal : null;
 
             $settingsKeys = ['rate_water','rate_elec','bank_name','bank_holder','bank_acc','promptpay','qr_image'];
             $inClause = implode(',', array_fill(0, count($settingsKeys), '?'));
@@ -320,6 +322,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'check_user') {
 
             $prevStmt = $pdo->prepare("
                 SELECT COALESCE(
+                    (SELECT bm0.water_prev FROM bill_meters bm0 WHERE bm0.room_id = :rid0 AND bm0.cycle_id = :cid0),
                     (SELECT bm2.water_curr
                      FROM bill_meters bm2
                      WHERE bm2.room_id = :rid
@@ -329,8 +332,9 @@ if (isset($_POST['action']) && $_POST['action'] === 'check_user') {
                     (SELECT r.water_meter_init FROM rooms r WHERE r.id = :rid2)
                 ) AS water_prev
             ");
-            $prevStmt->execute(['rid' => $student['room_id'], 'cid' => $cycleRow['id'], 'rid2' => $student['room_id']]);
-            $waterPrev = $prevStmt->fetchColumn() ?: null;
+            $prevStmt->execute(['rid0' => $student['room_id'], 'cid0' => $cycleRow['id'], 'rid' => $student['room_id'], 'cid' => $cycleRow['id'], 'rid2' => $student['room_id']]);
+            $prevVal   = $prevStmt->fetchColumn();
+            $waterPrev = ($prevVal !== false && $prevVal !== null) ? $prevVal : null;
 
             $rateRow = $pdo->query("SELECT value FROM bill_settings WHERE setting_key = 'rate_water' LIMIT 1")->fetch();
             $rateWater = $rateRow ? (float)$rateRow['value'] : null;
@@ -400,9 +404,10 @@ if (isset($_POST['action']) && $_POST['action'] === 'submit_meter') {
         // เลิกใช้เงื่อนไขเวลาสำหรับการส่งเลขมิเตอร์น้ำ (ใช้เป็นช่วงชำระเงินแทน)
         $water_fine = 0;
 
-        // ดึง water_prev (จาก verified รอบก่อน หรือ water_meter_init)
+        // ดึง water_prev (ยึด water_prev รอบปัจจุบันก่อน แล้ว fallback ไป verified รอบก่อน / water_meter_init)
         $prevStmt = $pdo->prepare("
             SELECT COALESCE(
+                (SELECT bm0.water_prev FROM bill_meters bm0 WHERE bm0.room_id = :rid0 AND bm0.cycle_id = :cid0),
                 (SELECT bm2.water_curr
                  FROM bill_meters bm2
                  WHERE bm2.room_id = :rid
@@ -412,8 +417,9 @@ if (isset($_POST['action']) && $_POST['action'] === 'submit_meter') {
                 (SELECT r.water_meter_init FROM rooms r WHERE r.id = :rid2)
             ) AS water_prev
         ");
-        $prevStmt->execute(['rid' => $room_id, 'cid' => $cycle_id, 'rid2' => $room_id]);
-        $water_prev = $prevStmt->fetchColumn();
+        $prevStmt->execute(['rid0' => $room_id, 'cid0' => $cycle_id, 'rid' => $room_id, 'cid' => $cycle_id, 'rid2' => $room_id]);
+        $prevVal    = $prevStmt->fetchColumn();
+        $water_prev = ($prevVal !== false && $prevVal !== null) ? $prevVal : null;
 
         if (empty($_FILES['meter_photo']) || $_FILES['meter_photo']['error'] !== UPLOAD_ERR_OK) {
             echo json_encode(['success' => false, 'message' => 'กรุณาแนบรูปถ่ายหน้าปัดมิเตอร์']);
@@ -522,7 +528,8 @@ if (isset($_POST['action']) && $_POST['action'] === 'submit_payment') {
 
         // หาบิลค้างชำระล่าสุด (ยืนยันน้ำ+ไฟ ยังไม่ confirmed) จากทุกรอบ ไม่จำกัดรอบปัจจุบัน
         $meterStmt = $pdo->prepare("
-            SELECT bm.id, bm.payment_status, bm.payment_slip, bm.cycle_id
+            SELECT bm.id, bm.payment_status, bm.payment_slip, bm.cycle_id,
+                   bm.water_amt, bm.elec_amt
             FROM bill_meters bm
             JOIN bill_cycles bc ON bc.id = bm.cycle_id
             WHERE bm.room_id = :rid
@@ -543,8 +550,14 @@ if (isset($_POST['action']) && $_POST['action'] === 'submit_payment') {
             exit;
         }
 
+        // คำนวณค่าปรับสุดท้ายก่อนตรวจเงื่อนไขยอด 0 บาท
+        $dynamic_fine = calculate_late_fine($meter['cycle_id']);
+        $is_zero_bill = ($meter['water_amt'] !== null && $meter['elec_amt'] !== null
+            && round((float)$meter['water_amt'] + (float)$meter['elec_amt'] + $dynamic_fine, 2) == 0);
+
         if (empty($_FILES['slip_photo']) || $_FILES['slip_photo']['error'] !== UPLOAD_ERR_OK) {
-            echo json_encode(['success' => false, 'message' => 'กรุณาแนบภาพสลิปการโอนเงิน']);
+            $errMsg = $is_zero_bill ? 'กรุณาแนบภาพเหตุผล' : 'กรุณาแนบภาพสลิปการโอนเงิน';
+            echo json_encode(['success' => false, 'message' => $errMsg]);
             exit;
         }
         $file    = $_FILES['slip_photo'];
@@ -1099,8 +1112,8 @@ if (isset($_POST['action']) && $_POST['action'] === 'submit_payment') {
                 <span class="bsc-total-label">รวมที่ต้องชำระ</span>
                 <span class="bsc-total-amt" id="bscTotal">– บาท</span>
             </div>
-            <hr class="bsc-divider">
-            <div class="bsc-pay-title">ช่องทางชำระเงิน</div>
+            <hr class="bsc-divider" id="bscPayDivider">
+            <div class="bsc-pay-title" id="bscPayTitle">ช่องทางชำระเงิน</div>
             <div id="bscPayInfo"></div>
         </div>
 
@@ -1109,13 +1122,13 @@ if (isset($_POST['action']) && $_POST['action'] === 'submit_payment') {
 
             <!-- state: upload -->
             <div id="payState_upload">
-                <div class="pc-header"><i class="bi bi-send-check-fill"></i> แจ้งการชำระเงิน</div>
-                <p class="pc-hint">อัปโหลดสลิปการโอนเงินเพื่อแจ้งให้ผู้ดูแลตรวจสอบ</p>
+                <div class="pc-header" id="payUploadHeader"><i class="bi bi-send-check-fill"></i> แจ้งการชำระเงิน</div>
+                <p class="pc-hint" id="payUploadHint">อัปโหลดสลิปการโอนเงินเพื่อแจ้งให้ผู้ดูแลตรวจสอบ</p>
                 <div class="photo-area" id="slipUploadArea">
                     <input type="file" id="slipPhotoInput" accept=".jpg,.jpeg,.png">
                     <div id="slipPlaceholder">
                         <div class="pu-icon"><i class="bi bi-cloud-arrow-up"></i></div>
-                        <div class="pu-text">แตะเพื่อถ่ายหรืออัปโหลดสลิป</div>
+                        <div class="pu-text" id="slipUploadText">แตะเพื่อถ่ายหรืออัปโหลดสลิป</div>
                         <div class="pu-hint">รองรับ .jpg, .png · สูงสุด 5 MB</div>
                     </div>
                     <img id="slipPreview" src="" alt="สลิปโอนเงิน" style="width:100%;max-height:200px;object-fit:cover;border-radius:12px;margin-top:12px;display:none;">
@@ -1130,8 +1143,8 @@ if (isset($_POST['action']) && $_POST['action'] === 'submit_payment') {
             <div id="payState_pending" class="d-none">
                 <div class="pc-status-box">
                     <div class="pc-status-icon">🕐</div>
-                    <div class="pc-status-title">รอตรวจสอบการชำระเงิน</div>
-                    <div class="pc-status-sub">ผู้ดูแลจะตรวจสอบสลิปและแจ้งผลในภายหลัง</div>
+                    <div class="pc-status-title" id="payPendingTitle">รอตรวจสอบการชำระเงิน</div>
+                    <div class="pc-status-sub" id="payPendingSub">ผู้ดูแลจะตรวจสอบสลิปและแจ้งผลในภายหลัง</div>
                     <img id="paySlipThumb" src="" alt="สลิป" class="pc-slip-thumb">
                     <button type="button" class="pc-resend-btn" id="payResendBtn">
                         <i class="bi bi-arrow-clockwise"></i> ส่งสลิปใหม่
@@ -1143,8 +1156,8 @@ if (isset($_POST['action']) && $_POST['action'] === 'submit_payment') {
             <div id="payState_confirmed" class="d-none">
                 <div class="pc-status-box">
                     <div class="pc-status-icon">✅</div>
-                    <div class="pc-status-title">ชำระเงินเรียบร้อยแล้ว</div>
-                    <div class="pc-status-sub">ผู้ดูแลยืนยันการรับเงินเรียบร้อย</div>
+                    <div class="pc-status-title" id="payConfirmedTitle">ชำระเงินเรียบร้อยแล้ว</div>
+                    <div class="pc-status-sub" id="payConfirmedSub">ผู้ดูแลยืนยันการรับเงินเรียบร้อย</div>
                     <img id="paySlipThumbConfirmed" src="" alt="สลิป" class="pc-slip-thumb">
                 </div>
             </div>
@@ -1252,6 +1265,7 @@ const DAY_START = <?= SUBMIT_DAY_START ?>;
 const DAY_END   = <?= SUBMIT_DAY_END ?>;
 
 let currentUser = null; // { line_uid, room_id, room_number, cycle_id, cycle_label }
+let currentBillIsZero = false;
 
 // ── Loading helpers ──────────────────────────────────────────────────────
 function showLoading(txt) {
@@ -1298,7 +1312,7 @@ function renderHero(state, data) {
         periodText.textContent = 'บิลประจำเดือน ' + data.cycle_label;
     }
 
-    const prevTxt = data.water_prev
+    const prevTxt = data.water_prev != null
         ? ' · เลขครั้งก่อน ' + parseFloat(data.water_prev).toFixed(0) + ' หน่วย'
         : '';
 
@@ -1446,7 +1460,7 @@ function fetchStudentAndRender(lineUid, displayName, pictureUrl) {
                         }
 
                         if (sub) {
-                            document.getElementById('waterCurrInput').value = sub.water_curr || '';
+                            document.getElementById('waterCurrInput').value = sub.water_curr != null ? sub.water_curr : '';
                         }
 
                         // 2. กำหนดสถานะ Bill Summary (บิลค้างชำระ / หรือบิลรอบปัจจุบันที่เสร็จแล้ว)
@@ -1681,9 +1695,46 @@ function escapeHtml(str) {
 }
 
 // ── Payment Card ─────────────────────────────────────────────────────────
-function renderPaymentCard(sub) {
+function renderPaymentCard(sub, isZeroBill = false) {
     const card = document.getElementById('paymentCard');
     card.classList.remove('d-none');
+
+    currentBillIsZero = !!isZeroBill;
+
+    const uploadHeader = document.getElementById('payUploadHeader');
+    const uploadHint   = document.getElementById('payUploadHint');
+    const uploadText   = document.getElementById('slipUploadText');
+    const slipError    = document.getElementById('slipError');
+    const submitBtn    = document.getElementById('submitSlipBtn');
+    const pendingTitle = document.getElementById('payPendingTitle');
+    const pendingSub   = document.getElementById('payPendingSub');
+    const resendBtn    = document.getElementById('payResendBtn');
+    const confTitle    = document.getElementById('payConfirmedTitle');
+    const confSub      = document.getElementById('payConfirmedSub');
+
+    if (currentBillIsZero) {
+        if (uploadHeader) uploadHeader.innerHTML = '<i class="bi bi-file-earmark-text-fill"></i> แนบภาพเหตุผล (ยอดชำระ 0 บาท)';
+        if (uploadHint)   uploadHint.textContent = 'เนื่องจากยอดค่าน้ำและค่าไฟเป็น 0 บาท กรุณาแนบภาพระบุเหตุผลแทนสลิปโอนเงิน (เช่น ภาพเขียนข้อความแจ้งว่าไม่ได้อยู่ห้อง เพราะไปฝึกงานต่างจังหวัด)';
+        if (uploadText)   uploadText.textContent = 'แตะเพื่อถ่ายหรืออัปโหลดภาพเหตุผล';
+        if (slipError)    slipError.textContent  = 'กรุณาเลือกภาพเหตุผลเพื่อส่งให้ผู้ดูแลตรวจสอบ';
+        if (submitBtn)    submitBtn.innerHTML    = '<i class="bi bi-send-fill"></i> ส่งภาพเหตุผล';
+        if (pendingTitle) pendingTitle.textContent = 'รอตรวจสอบภาพเหตุผล';
+        if (pendingSub)   pendingSub.textContent   = 'ผู้ดูแลจะตรวจสอบภาพเหตุผลและแจ้งผลในภายหลัง';
+        if (resendBtn)    resendBtn.innerHTML      = '<i class="bi bi-arrow-clockwise"></i> ส่งภาพเหตุผลใหม่';
+        if (confTitle)    confTitle.textContent    = 'ตรวจสอบเรียบร้อยแล้ว';
+        if (confSub)      confSub.textContent      = 'ผู้ดูแลยืนยันข้อมูลยอด 0 บาทเรียบร้อยแล้ว';
+    } else {
+        if (uploadHeader) uploadHeader.innerHTML = '<i class="bi bi-send-check-fill"></i> แจ้งการชำระเงิน';
+        if (uploadHint)   uploadHint.textContent = 'อัปโหลดสลิปการโอนเงินเพื่อแจ้งให้ผู้ดูแลตรวจสอบ';
+        if (uploadText)   uploadText.textContent = 'แตะเพื่อถ่ายหรืออัปโหลดสลิป';
+        if (slipError)    slipError.textContent  = 'กรุณาเลือกภาพสลิปการโอนเงิน';
+        if (submitBtn)    submitBtn.innerHTML    = '<i class="bi bi-send-fill"></i> ส่งสลิปการชำระเงิน';
+        if (pendingTitle) pendingTitle.textContent = 'รอตรวจสอบการชำระเงิน';
+        if (pendingSub)   pendingSub.textContent   = 'ผู้ดูแลจะตรวจสอบสลิปและแจ้งผลในภายหลัง';
+        if (resendBtn)    resendBtn.innerHTML      = '<i class="bi bi-arrow-clockwise"></i> ส่งสลิปใหม่';
+        if (confTitle)    confTitle.textContent    = 'ชำระเงินเรียบร้อยแล้ว';
+        if (confSub)      confSub.textContent      = 'ผู้ดูแลยืนยันการรับเงินเรียบร้อย';
+    }
 
     const status = sub ? sub.payment_status : null;
 
@@ -1730,7 +1781,7 @@ document.addEventListener('DOMContentLoaded', function() {
         reader.readAsDataURL(file);
     });
 
-    // ส่งสลิป
+    // ส่งสลิป / ภาพเหตุผล
     document.getElementById('submitSlipBtn').addEventListener('click', async function() {
         const photoInput = document.getElementById('slipPhotoInput');
         if (!photoInput.files.length) {
@@ -1739,7 +1790,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         const conf = await Swal.fire({
-            title: 'ยืนยันส่งสลิปการชำระเงิน?',
+            title: currentBillIsZero ? 'ยืนยันส่งภาพเหตุผล?' : 'ยืนยันส่งสลิปการชำระเงิน?',
             icon: 'question',
             showCancelButton: true,
             confirmButtonText: 'ยืนยัน',
@@ -1750,6 +1801,9 @@ document.addEventListener('DOMContentLoaded', function() {
         if (!conf.isConfirmed) return;
 
         const btn = document.getElementById('submitSlipBtn');
+        const defaultBtnHtml = currentBillIsZero
+            ? '<i class="bi bi-send-fill"></i> ส่งภาพเหตุผล'
+            : '<i class="bi bi-send-fill"></i> ส่งสลิปการชำระเงิน';
         btn.disabled = true;
         btn.innerHTML = '<span style="display:inline-block;width:18px;height:18px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite;margin-right:8px;"></span>กำลังส่ง...';
 
@@ -1766,11 +1820,13 @@ document.addEventListener('DOMContentLoaded', function() {
             if (data.success) {
                 document.getElementById('payState_upload').classList.add('d-none');
                 document.getElementById('payState_pending').classList.remove('d-none');
+                btn.disabled = false;
+                btn.innerHTML = defaultBtnHtml;
                 if (data.slip_url) {
                     document.getElementById('paySlipThumb').src = data.slip_url;
                 }
                 Swal.fire({
-                    title: 'ส่งสลิปสำเร็จ!',
+                    title: currentBillIsZero ? 'ส่งภาพเหตุผลสำเร็จ!' : 'ส่งสลิปสำเร็จ!',
                     text: 'ผู้ดูแลจะตรวจสอบและแจ้งผลในภายหลัง',
                     icon: 'success',
                     confirmButtonColor: '#0d9488',
@@ -1778,12 +1834,12 @@ document.addEventListener('DOMContentLoaded', function() {
             } else {
                 Swal.fire({ title: 'เกิดข้อผิดพลาด', text: data.message || 'กรุณาลองใหม่', icon: 'error', confirmButtonColor: '#ef4444' });
                 btn.disabled = false;
-                btn.innerHTML = '<i class="bi bi-send-fill"></i> ส่งสลิปการชำระเงิน';
+                btn.innerHTML = defaultBtnHtml;
             }
         } catch (err) {
             Swal.fire({ title: 'เกิดข้อผิดพลาด', text: 'ไม่สามารถเชื่อมต่อระบบได้', icon: 'error', confirmButtonColor: '#ef4444' });
             btn.disabled = false;
-            btn.innerHTML = '<i class="bi bi-send-fill"></i> ส่งสลิปการชำระเงิน';
+            btn.innerHTML = defaultBtnHtml;
         }
     });
 });
@@ -1795,7 +1851,7 @@ function renderBillSummary(meterData, sub, hideHero = true) {
 
     // ค่าน้ำ
     const wUnits = parseFloat(sub.water_curr) - parseFloat(meterData.water_prev || 0);
-    const wAmt   = meterData.rate_water ? wUnits * parseFloat(meterData.rate_water) : null;
+    const wAmt   = meterData.rate_water != null ? wUnits * parseFloat(meterData.rate_water) : null;
     document.getElementById('bscWaterUnits').textContent = wUnits.toFixed(0) + ' หน่วย';
     document.getElementById('bscWaterAmt').textContent   = wAmt != null ? fmtB(wAmt) + ' บาท' : '– บาท';
 
@@ -1806,7 +1862,7 @@ function renderBillSummary(meterData, sub, hideHero = true) {
 
     // ค่าไฟ
     const eUnits = parseFloat(meterData.elec_curr) - parseFloat(meterData.elec_prev || 0);
-    const eAmt   = meterData.rate_elec ? eUnits * parseFloat(meterData.rate_elec) : null;
+    const eAmt   = meterData.rate_elec != null ? eUnits * parseFloat(meterData.rate_elec) : null;
     document.getElementById('bscElecUnits').textContent = eUnits.toFixed(0) + ' หน่วย';
     document.getElementById('bscElecAmt').textContent   = eAmt != null ? fmtB(eAmt) + ' บาท' : '– บาท';
 
@@ -1821,28 +1877,42 @@ function renderBillSummary(meterData, sub, hideHero = true) {
 
     // รวม
     const total = (wAmt ?? 0) + (eAmt ?? 0) + fineAmt;
+    const isZeroBill = (wAmt != null && eAmt != null && Math.round(total * 100) === 0);
     document.getElementById('bscTotal').textContent =
         (wAmt != null || eAmt != null || fineAmt > 0) ? fmtB(total) + ' บาท' : '– บาท';
 
-    // ข้อมูลชำระเงิน
-    const payEl = document.getElementById('bscPayInfo');
-    const rows = [];
-    if (meterData.bank_name)   rows.push(['ธนาคาร', escapeHtml(meterData.bank_name)]);
-    if (meterData.bank_holder) rows.push(['ชื่อบัญชี', escapeHtml(meterData.bank_holder)]);
-    if (meterData.bank_acc)    rows.push(['เลขบัญชี', escapeHtml(meterData.bank_acc)]);
-    if (meterData.promptpay)   rows.push(['พร้อมเพย์', escapeHtml(meterData.promptpay)]);
+    // ข้อมูลชำระเงิน (หากยอดรวม 0 บาท ให้ซ่อนบัญชี/QR และแจ้งให้แนบภาพเหตุผลด้านล่างแทน)
+    const payDivider = document.getElementById('bscPayDivider');
+    const payTitle   = document.getElementById('bscPayTitle');
+    const payEl      = document.getElementById('bscPayInfo');
 
-    payEl.innerHTML = rows.map(([k, v]) =>
-        `<div class="bsc-pay-row"><span class="bsc-pay-key">${k}</span><span class="bsc-pay-val">${v}</span></div>`
-    ).join('') + (meterData.qr_image
-        ? `<div class="bsc-qr-wrap">
-               <img src="${escapeHtml(meterData.qr_image)}" alt="QR Code">
-               <div class="bsc-qr-hint">สแกน QR เพื่อชำระเงิน</div>
-               <a href="download_qr.php?file=${encodeURIComponent(meterData.qr_image)}" target="_blank" class="btn-dl-qr">
-                   <i class="bi bi-download"></i> บันทึก QR Code
-               </a>
-           </div>`
-        : '');
+    if (isZeroBill) {
+        if (payDivider) payDivider.classList.add('d-none');
+        if (payTitle)   payTitle.classList.add('d-none');
+        payEl.innerHTML = `<div style="margin-top:14px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:12px;padding:12px 14px;font-size:.84rem;color:#0369a1;line-height:1.55;">
+            <i class="bi bi-info-circle-fill me-1"></i> ไม่มียอดที่ต้องโอนชำระ กรุณาแนบภาพระบุเหตุผลด้านล่างแทนสลิปโอนเงิน
+        </div>`;
+    } else {
+        if (payDivider) payDivider.classList.remove('d-none');
+        if (payTitle)   payTitle.classList.remove('d-none');
+        const rows = [];
+        if (meterData.bank_name)   rows.push(['ธนาคาร', escapeHtml(meterData.bank_name)]);
+        if (meterData.bank_holder) rows.push(['ชื่อบัญชี', escapeHtml(meterData.bank_holder)]);
+        if (meterData.bank_acc)    rows.push(['เลขบัญชี', escapeHtml(meterData.bank_acc)]);
+        if (meterData.promptpay)   rows.push(['พร้อมเพย์', escapeHtml(meterData.promptpay)]);
+
+        payEl.innerHTML = rows.map(([k, v]) =>
+            `<div class="bsc-pay-row"><span class="bsc-pay-key">${k}</span><span class="bsc-pay-val">${v}</span></div>`
+        ).join('') + (meterData.qr_image
+            ? `<div class="bsc-qr-wrap">
+                   <img src="${escapeHtml(meterData.qr_image)}" alt="QR Code">
+                   <div class="bsc-qr-hint">สแกน QR เพื่อชำระเงิน</div>
+                   <a href="download_qr.php?file=${encodeURIComponent(meterData.qr_image)}" target="_blank" class="btn-dl-qr">
+                       <i class="bi bi-download"></i> บันทึก QR Code
+                   </a>
+               </div>`
+            : '');
+    }
 
     if (hideHero) {
         document.querySelector('.hero-card').classList.add('d-none');
@@ -1856,7 +1926,7 @@ function renderBillSummary(meterData, sub, hideHero = true) {
         document.getElementById('billSummaryCard').classList.remove('d-none');
     }
 
-    renderPaymentCard(sub);
+    renderPaymentCard(sub, isZeroBill);
 }
 
 // ── Payment History ───────────────────────────────────────────────────────

@@ -30,7 +30,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ) AS water_prev
                 ");
                 $prevStmt->execute(['rid' => $room_id, 'cid' => $cycle_id_p, 'rid2' => $room_id]);
-                $water_prev = $prevStmt->fetchColumn() ?: null;
+                $prevVal    = $prevStmt->fetchColumn();
+                $water_prev = ($prevVal !== false && $prevVal !== null) ? $prevVal : null;
             } catch (PDOException $e) {
                 $prevStmt = $pdo->prepare("
                     SELECT water_curr FROM bill_meters
@@ -38,7 +39,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ORDER BY cycle_id DESC LIMIT 1
                 ");
                 $prevStmt->execute([$room_id, $cycle_id_p]);
-                $water_prev = $prevStmt->fetchColumn() ?: null;
+                $prevVal    = $prevStmt->fetchColumn();
+                $water_prev = ($prevVal !== false && $prevVal !== null) ? $prevVal : null;
             }
 
             $ex = $pdo->prepare("SELECT id FROM bill_meters WHERE cycle_id = ? AND room_id = ? LIMIT 1");

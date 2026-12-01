@@ -431,13 +431,16 @@ function renderUnpaidList() {
         const fAmt = parseFloat(r.water_fine) || 0;
         const tot = wAmt + eAmt + fAmt;
         
+        const isWaterReady = (r.water_status === 'verified' && r.water_amt !== null);
+        const isElecReady  = (Number(r.elec_entered) === 1 && r.elec_amt !== null);
+
         let statusText = '';
         let statusBadge = '';
-        if (r.water_status !== 'verified' || !r.elec_entered) {
+        if (!isWaterReady || !isElecReady) {
             statusText = 'รอมิเตอร์';
             statusBadge = 'bg-secondary';
         } else if (!r.payment_status) {
-            statusText = 'ยังไม่ส่งสลิป';
+            statusText = tot === 0 ? 'ยังไม่ส่งภาพเหตุผล' : 'ยังไม่ส่งสลิป';
             statusBadge = 'bg-danger';
         } else if (r.payment_status === 'pending') {
             statusText = 'รอตรวจสอบ';
@@ -450,8 +453,8 @@ function renderUnpaidList() {
         const p = r.student_phone ? `<br><small class="text-muted"><i class="bi bi-telephone"></i> ${escapeHtml(r.student_phone)}</small>` : '';
         const name = r.student_name ? escapeHtml(r.student_name) + p : '<em class="text-muted">ไม่มีข้อมูลผู้เช่า</em>';
         
-        const waterDisp = wAmt === 0 ? '<span class="text-danger" style="font-weight:600;">รอมิเตอร์</span>' : wAmt.toLocaleString('th-TH', {minimumFractionDigits:2});
-        const elecDisp = eAmt === 0 ? '<span class="text-danger" style="font-weight:600;">รอมิเตอร์</span>' : eAmt.toLocaleString('th-TH', {minimumFractionDigits:2});
+        const waterDisp = !isWaterReady ? '<span class="text-danger" style="font-weight:600;">รอมิเตอร์</span>' : wAmt.toLocaleString('th-TH', {minimumFractionDigits:2});
+        const elecDisp = !isElecReady ? '<span class="text-danger" style="font-weight:600;">รอมิเตอร์</span>' : eAmt.toLocaleString('th-TH', {minimumFractionDigits:2});
         const fineDisp = fAmt === 0 ? '-' : fAmt.toLocaleString('th-TH', {minimumFractionDigits:2});
         const totDisp = tot > 0 ? tot.toLocaleString('th-TH', {minimumFractionDigits:2}) : '0.00';
         
